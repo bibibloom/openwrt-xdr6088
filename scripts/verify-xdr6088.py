@@ -45,18 +45,22 @@ REQUIRED_PACKAGES = (
     "kmod-nf-conntrack",
     "kmod-nf-reject",
     "libuci-lua",
-    "libsqlite3",
-    "libcurl",
     "luci-compat",
     "luci-lib-jsonc",
 )
+# Packages that opkg installs under an ABI-suffixed name (source name -> variants).
+ALTERNATIVE_NAMES = {
+    "libsqlite3": ("libsqlite3", "libsqlite3-0"),
+    "libcurl": ("libcurl", "libcurl4"),
+}
 # Userspace OAF apps ship as post-flash ipk attachments, never in rootfs.
 FORBIDDEN_PACKAGES = ("appfilter", "luci-app-oaf")
 
 
 def check_tar_structure(path, failures):
     with tarfile.open(path, "r:") as tf:
-        names = sorted(tf.getnames())
+        # Compare regular-file members only (GNU tar stores the dir entry too).
+        names = sorted(m.name for m in tf.getmembers() if m.isfile())
         expected = sorted(
             ["sysupgrade-%s/CONTROL" % BOARD, "sysupgrade-%s/kernel" % BOARD, "sysupgrade-%s/root" % BOARD]
         )
@@ -73,12 +77,19 @@ def check_tar_structure(path, failures):
 
 
 def check_fwtool_metadata(data, failures):
-    idx = data.find(b'{"metadata_version"')
+    idx = data.find(b'metadata_version')
     if idx < 0:
         failures.append("fwtool metadata JSON not found")
         return
-    end = data.find(b"}", idx)
-    meta = json.loads(data[idx : end + 1].decode("utf-8", "replace"))
+    start = data.rfind(b"{", max(0, idx - 16), idx)
+    if start < 0:
+        failures.append("fwtool metadata JSON start brace not found")
+        return
+    try:
+        meta, _ = json.JSONDecoder().raw_decode(data[start : start + 8192].decode("utf-8", "replace"))
+    except json.JSONDecodeError as e:
+        failures.append("fwtool metadata JSON parse error: %s" % e)
+        return
     print("fwtool:", json.dumps(meta, ensure_ascii=False)[:300])
     if meta.get("metadata_version") != "1.1":
         failures.append("metadata_version != 1.1")
@@ -155,8 +166,9 @@ def check_packages(opkg_status_path, failures):
             installed.add(pkg)
     print("installed packages in image:", len(installed))
     for p in REQUIRED_PACKAGES:
-        ok = p in installed
-        print("  %-38s %s" % (p, "OK" if ok else "MISSING"))
+        variants = ALTERNATIVE_NAMES.get(p, (p,))
+        ok = any(v in installed for v in variants)
+        print("  %-38s %s%s" % (p, "OK" if ok else "MISSING", "" if ok else " (tried %s)" % ", ".join(variants)))
         if not ok:
             failures.append("package missing from image: " + p)
     for p in FORBIDDEN_PACKAGES:

@@ -102,8 +102,11 @@ jobs:
           # Authoritative package list comes from the image rootfs
           rootmem=$(tar -tf release_files/*sysupgrade.bin | grep '/root$')
           tar -Oxf release_files/*sysupgrade.bin "$rootmem" > /tmp/root.squashfs
-          unsquashfs -f -d /tmp/rootfs /tmp/root.squashfs > /dev/null
-          cp /tmp/rootfs/usr/lib/opkg/status /tmp/opkg.status
+          # sudo: rootfs contains /dev/console char device; unsquashfs exits 2
+          # without privileges (run 50821957228 lesson).
+          sudo unsquashfs -f -d /tmp/rootfs /tmp/root.squashfs > /dev/null
+          sudo cp /tmp/rootfs/usr/lib/opkg/status /tmp/opkg.status
+          sudo chmod 644 /tmp/opkg.status
           image=$(echo release_files/*sysupgrade.bin)
           python3 "$RECIPE_DIR/scripts/verify-xdr6088.py" --image "$image" --opkg-status /tmp/opkg.status
 
