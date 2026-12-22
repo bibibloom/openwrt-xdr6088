@@ -136,6 +136,13 @@ CONFIG_PACKAGE_kmod-mt_wifi=y
 CONFIG_PACKAGE_kmod-conninfra=y
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
 CONFIG_PACKAGE_kmod-warp=y
+# warp v2 chain (run6 fix): WARP_VERSION has no filogic default in 25.12 -> was 1
+CONFIG_WARP_VERSION=2
+CONFIG_WARP_CHIPSET="mt7986"
+CONFIG_MTK_WLAN_HOOK=y
+CONFIG_MTK_FAST_NAT_SUPPORT=y
+CONFIG_MTK_WHNAT_SUPPORT=m
+CONFIG_MTK_WARP_V2=y
 # mtwifi-cfg (lua) conflicts with mtwifi-cfg-ucode — ucode variant only
 CONFIG_PACKAGE_mtwifi-cfg-ucode=y
 !CONFIG_PACKAGE_mtwifi-cfg=y
