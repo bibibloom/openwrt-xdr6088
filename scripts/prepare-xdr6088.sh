@@ -73,6 +73,15 @@ if [ -n "${UPSTREAM_REV:-}" ]; then
         elif [ "$dir" = "hack-6.6" ]; then
             cp "/tmp/keep/$dir"/*.patch "target/linux/generic/$dir/" 2>/dev/null || true
         fi
+        # Upstream-only hack drop: 780-usb-net-MeigLink_modem_support cannot
+        # apply on 6.6.159 - upstream backport 787-v7.3 (Quectel EG120K-EA)
+        # rewrites qmi_wwan.c in the same region (CI run 50963525250 hunks
+        # FAILED @1090/@1098, confirmed locally). Fork never shipped it and
+        # XDR6088 has no MeigLink modem use case. 781 rndis-asr and 952
+        # conntrack-events verified applicable (dry-run vs v6.6.159, full
+        # backport/pending/hack collision sweep: only 600/661/740/787 touch
+        # fork-patched files).
+        rm -f "target/linux/generic/hack-6.6/780-usb-net-MeigLink_modem_support.patch"
         echo "  $dir: $(ls "target/linux/generic/$dir" | wc -l) patches ($(ls "/tmp/keep/$dir" 2>/dev/null | wc -l) fork-only found, $(ls "/tmp/keep/$dir" 2>/dev/null | grep -c . || true) scanned)"
     done
     cp /tmp/ups/include/kernel-6.6 include/kernel-6.6
