@@ -38,8 +38,16 @@ if [ -n "${UPSTREAM_REV:-}" ]; then
     git -C /tmp/ups checkout -q --detach FETCH_HEAD
     grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" /tmp/ups/include/kernel-6.6 || {
         echo "upstream kernel mismatch"; exit 1; }
-    # Union sync of generic kernel patches: upstream files win on same name,
-    # fork-only patches are preserved (fullconenat / pppoe GRO / motorcomm LED ...).
+    # Union sync of generic kernel patches: upstream files win on same name.
+    # fork-only patches are preserved per directory:
+    #  - pending-6.6 / hack-6.6: all kept (fork features: fullconenat,
+    #    pppoe GRO, motorcomm LED, MIPS reverts, ...)
+    #  - backport-6.6: only 750-* kept (genphy_c45_pma_read_ext_abilities
+    #    helper, not yet in stable 6.6.y). The other fork-only backports
+    #    (624 ppp IFF_NO_QUEUE, 700 dummy-netdev-allocator, 702 aquantia
+    #    split, 713 at803x->qcom move, 790-41 mt7530 rename) are already
+    #    baked into stable 6.6.159 / squashed upstream - keeping them
+    #    hard-fails patch application (run 50930763838 lesson).
     for dir in backport-6.6 pending-6.6 hack-6.6; do
         mkdir -p "/tmp/keep/$dir"
         for f in "target/linux/generic/$dir"/*.patch; do
@@ -48,8 +56,12 @@ if [ -n "${UPSTREAM_REV:-}" ]; then
         done
         rm -rf "target/linux/generic/$dir"
         cp -r "/tmp/ups/target/linux/generic/$dir" "target/linux/generic/$dir"
-        cp "/tmp/keep/$dir"/*.patch "target/linux/generic/$dir/" 2>/dev/null || true
-        echo "  $dir: $(ls "target/linux/generic/$dir" | wc -l) patches ($(ls "/tmp/keep/$dir" 2>/dev/null | wc -l) fork-only kept)"
+        if [ "$dir" = "backport-6.6" ]; then
+            cp "/tmp/keep/$dir"/750-*.patch "target/linux/generic/$dir/" 2>/dev/null || true
+        else
+            cp "/tmp/keep/$dir"/*.patch "target/linux/generic/$dir/" 2>/dev/null || true
+        fi
+        echo "  $dir: $(ls "target/linux/generic/$dir" | wc -l) patches ($(ls "/tmp/keep/$dir" 2>/dev/null | wc -l) fork-only found, $(ls "/tmp/keep/$dir" 2>/dev/null | grep -c . || true) scanned)"
     done
     cp /tmp/ups/include/kernel-6.6 include/kernel-6.6
     grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" include/kernel-6.6
