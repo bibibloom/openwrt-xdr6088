@@ -91,6 +91,21 @@ fi
 grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" include/kernel-6.6 || {
     echo "ASSERTION FAILED: include/kernel-6.6 is not $EXPECTED_KERNEL"; exit 1; }
 
+echo "== 1b. Mediatek patch overlay (rebased for 6.6.159) =="
+# 999-2710 RSS and 999-2719 napi-weight were authored against the fork's
+# 6.6.133 tree where eth->dummy_dev is an embedded struct net_device; the
+# upstream patch chain (alloc_netdev_dummy backport) turns it into a pointer.
+# Rebasing required for hunk contexts + fixes the residual &eth->dummy_dev
+# in the hwlro branch that would not compile. Verified by full-chain local
+# dry-run (6.6.159 sources + all upstream backport/pending/hack patches +
+# fork mediatek predecessors in CI order). See runs 50951167029/50976415427.
+for f in "$RECIPE_DIR"/patches/mediatek/*.patch; do
+    [ -e "$f" ] || continue
+    b=$(basename "$f")
+    cp "$f" "target/linux/mediatek/patches-6.6/$b"
+    echo "  overlay: $b"
+done
+
 echo "== 2. Feeds =="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
