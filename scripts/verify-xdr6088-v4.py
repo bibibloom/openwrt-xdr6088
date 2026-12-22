@@ -19,15 +19,18 @@ from pathlib import Path
 REQUIRED = [
     # closed wifi stack
     "kmod-mt_wifi", "kmod-conninfra", "kmod-mediatek_hnat", "kmod-warp",
-    "mtwifi-cfg", "mtwifi-cfg-ucode", "luci-app-mtwifi-cfg",
+    "mtwifi-cfg-ucode", "luci-app-mtwifi-cfg",
+    # external rootfs / fitblk image mechanism
+    "fitblk",
     # accel UI
     "luci-app-turboacc-mtk", "luci-app-eqos-mtk",
-    # fullconenat
-    "fullconenat-nft",
+    # fullconenat (25.12: kernel nft fullcone; firewall option fullcone 1)
+    "kmod-nft-fullcone",
     # zram 1207 default (inert)
     "kmod-zram", "zram-swap",
     # SQM dependency closure (app itself must be absent)
-    "tc", "ip", "kmod-sched-cake", "kmod-ifb", "iptables", "kmod-ipt-ipopt",
+    "tc-tiny", "ip-full", "kmod-sched-cake", "kmod-ifb",
+    "iptables-nft", "kmod-ipt-ipopt",
     # honk dependency closure (app itself must be absent)
     "kmod-nfnetlink-queue", "kmod-nft-queue", "kmod-sched-bpf", "kmod-tun",
     "curl", "ca-bundle",
@@ -67,7 +70,7 @@ def main() -> int:
     ap.add_argument("--manifest", required=True, help="make manifest output")
     ap.add_argument("--expected-kernel", default="6.12.118")
     ap.add_argument("--kernel-version-file", default=None,
-                    help="include/kernel-6.12 style file to confirm version")
+                    help="target/linux/generic/kernel-6.12 style file to confirm version")
     ap.add_argument("--filogic-mk", default=None,
                     help="target/linux/mediatek/image/filogic.mk for LZMA marker")
     ap.add_argument("--artifacts-dir", default=None,

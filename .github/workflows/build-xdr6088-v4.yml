@@ -140,11 +140,14 @@ jobs:
       - name: Verify firmware
         working-directory: openwrt-25.12
         run: |
-          make manifest | tee manifest.txt
+          # 25.12 has no top-level `make manifest` target; the image build
+          # already emits the apk manifest next to the images.
+          cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest manifest.txt
+          head -5 manifest.txt
           python3 ../openwrt-xdr6088/scripts/verify-xdr6088-v4.py \
             --manifest manifest.txt \
             --expected-kernel 6.12.118 \
-            --kernel-version-file include/kernel-6.12 \
+            --kernel-version-file target/linux/generic/kernel-6.12 \
             --filogic-mk target/linux/mediatek/image/filogic.mk \
             --artifacts-dir bin/targets/mediatek/filogic
 
