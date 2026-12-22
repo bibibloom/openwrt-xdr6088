@@ -151,6 +151,11 @@ CONFIG_MTK_MT_AP_SUPPORT=m
 CONFIG_MTK_WIFI_MODE_AP=m
 CONFIG_MTK_MBSS_SUPPORT=y
 CONFIG_MTK_MT_WIFI_DRIVER_VERSION_7673=y
+CONFIG_WED_HW_RRO_SUPPORT=y
+# forbidden: precal/rlm flash path — constants undefined in 20250408 tarball (run8)
+!CONFIG_MTK_PRE_CAL_TRX_SET1_SUPPORT=y
+!CONFIG_MTK_PRE_CAL_TRX_SET2_SUPPORT=y
+!CONFIG_MTK_RLM_CAL_CACHE_SUPPORT=y
 # mtwifi-cfg (lua) conflicts with mtwifi-cfg-ucode — ucode variant only
 CONFIG_PACKAGE_mtwifi-cfg-ucode=y
 !CONFIG_PACKAGE_mtwifi-cfg=y
