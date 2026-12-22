@@ -142,15 +142,19 @@ CONFIG_PACKAGE_mtwifi-cfg-ucode=y
 CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
 CONFIG_PACKAGE_luci-app-turboacc-mtk=y
 CONFIG_PACKAGE_luci-app-eqos-mtk=y
-CONFIG_PACKAGE_fullconenat-nft=y
+# fullconenat in 25.12 = kernel module kmod-nft-fullcone (no userspace pkg); 
+# firewall default config already sets "option fullcone 1" (firewall fullconenat.patch)
+CONFIG_PACKAGE_kmod-nft-fullcone=y
 CONFIG_PACKAGE_kmod-zram=y
 CONFIG_PACKAGE_zram-swap=y
-CONFIG_PACKAGE_tc=y
+# 'tc' is a variant package (tc-tiny default / tc-bpf) — plain symbol doesn't exist
+CONFIG_PACKAGE_tc-tiny=y
 CONFIG_PACKAGE_ip-full=y
 !CONFIG_PACKAGE_ip-tiny=y
 CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-ifb=y
-CONFIG_PACKAGE_iptables=y
+# 'iptables' is a variant package (iptables-nft / iptables-zz-legacy)
+CONFIG_PACKAGE_iptables-nft=y
 CONFIG_PACKAGE_kmod-ipt-ipopt=y
 CONFIG_PACKAGE_kmod-nfnetlink-queue=y
 CONFIG_PACKAGE_kmod-nft-queue=y
