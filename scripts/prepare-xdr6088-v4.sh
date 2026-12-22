@@ -1,0 +1,176 @@
+#!/bin/bash
+# XDR6088 V4 prepare — runs INSIDE the pinned chasey-dev 25.12 build tree.
+# Recipe repo is checked out by CI at ../openwrt-xdr6088 (or set RECIPE_DIR).
+set -e
+
+RECIPE_DIR="${RECIPE_DIR:-../openwrt-xdr6088}"
+CONFIG_FILE="${CONFIG_FILE:-configs/xdr6088-v4.config}"
+LAN_IP="${LAN_IP:-192.168.6.1}"
+BASE_REV="6b6cb49719cc3ec228ee373fe767ddf48c525a70"
+
+fail() { echo "PREPARE-FAILED: $*"; exit 1; }
+
+echo "== 1/6 pin check =="
+[ "$(git rev-parse HEAD)" = "$BASE_REV" ] || fail "base tree pin mismatch: $(git rev-parse HEAD) != $BASE_REV"
+
+echo "== 2/6 target patches =="
+# CGROUP_BPF for honk TC backend (not exposed in Config-kernel.in)
+patch -p1 --forward < "$RECIPE_DIR/patches/target/010-xdr6088-cgroup-bpf.patch" || fail "cgroup-bpf patch"
+grep -qx "CONFIG_CGROUP_BPF=y" target/linux/mediatek/filogic/config-6.12 || fail "CGROUP_BPF not in filogic config"
+
+# V8-Lzma craft: FIT kernel compression gzip -> lzma (XDR common recipe only)
+if ! grep -q 'KERNEL := kernel-bin | lzma' target/linux/mediatek/image/filogic.mk; then
+    patch -p1 --forward < "$RECIPE_DIR/patches/target/011-xdr6088-lzma-compression.patch" || fail "lzma patch"
+fi
+grep -q 'KERNEL := kernel-bin | lzma' target/linux/mediatek/image/filogic.mk || fail "lzma KERNEL line missing"
+# XDR-unique guard marker (rule 6: never match recovery lines)
+grep -q 'fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs' target/linux/mediatek/image/filogic.mk \
+    || fail "lzma guard marker missing"
+
+echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
+cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
+n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch | wc -l)
+[ "$n" -eq 66 ] || fail "expected 66 mt_wifi patches-7673, got $n"
+grep -q "Refusing to send Msg1 with all-zero PMK" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
+    || fail "fix2 zero-PMK marker missing"
+grep -q "x coordinate is not on curve" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
+    || fail "fix2 owe off-curve marker missing"
+
+echo "== 4/6 rootfs overlay =="
+mkdir -p files/etc/uci-defaults files/etc/sysctl.d files/etc/apk/keys \
+         files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
+
+# LAN IP + timezone
+cat > files/etc/uci-defaults/99-xdr6088-lan-ip <<EOF
+#!/bin/sh
+uci -q batch <<'UCI'
+set network.lan.ipaddr='${LAN_IP}'
+set system.@system[0].timezone='CST-8'
+set system.@system[0].zonename='Asia/Shanghai'
+commit
+UCI
+EOF
+chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
+
+# Memory sysctl tuning only (zram stays at 1207 default: packages, inert)
+cat > files/etc/sysctl.d/10-xdr6088-mem.conf <<'EOF'
+# XDR6088 V4 memory tuning (512MB RAM, zram packages installed but not activated)
+vm.swappiness=150
+vm.page-cluster=0
+vm.dirty_background_bytes=16777216
+vm.dirty_bytes=50331648
+vm.watermark_scale_factor=50
+EOF
+
+# NTP preset + daeuniverse apk feed (25.12 path hardcoded; kmods feed NOT used —
+# its vermagic does not match this kernel)
+cat > files/etc/uci-defaults/96-xdr6088-ntp-feed.sh <<'EOF'
+#!/bin/sh
+uci -q delete system.ntp.server
+uci add_list system.ntp.server='ntp.aliyun.com'
+uci add_list system.ntp.server='time.cloudflare.com'
+uci set system.ntp.enabled='1'
+uci set system.ntp.enable_server='1'
+uci commit system
+
+mkdir -p /etc/apk/repositories.d /etc/apk/keys
+cat > /etc/apk/repositories.d/daeuniverse.list <<'FEED'
+@daeuniverse https://openwrt.daeuniverse.org/25.12/packages/aarch64_cortex-a53/packages.adb
+FEED
+exit 0
+EOF
+chmod 0755 files/etc/uci-defaults/96-xdr6088-ntp-feed.sh
+grep -q 'ntp.aliyun.com' files/etc/uci-defaults/96-xdr6088-ntp-feed.sh || fail "NTP preset missing"
+grep -q '@daeuniverse https://openwrt.daeuniverse.org/25.12/' files/etc/uci-defaults/96-xdr6088-ntp-feed.sh || fail "daeuniverse feed missing"
+
+# Offline first-boot clock floor (apk HTTPS cert needs a sane clock before WAN)
+build_epoch=$(date -u +%s)
+build_stamp=$(date -u '+%Y-%m-%d %H:%M:%S')
+cat > files/etc/init.d/95-xdr6088-clock-floor <<EOF
+#!/bin/sh /etc/rc.common
+START=01
+STOP=99
+start() {
+  now=\$(date -u +%s)
+  if [ "\$now" -lt "$build_epoch" ]; then
+    logger -t clock-floor "RTC-less clock \$now < $build_epoch; setting to build time $build_stamp UTC"
+    date -u -s "$build_stamp" >/dev/null 2>&1 || date -s "$build_stamp" >/dev/null 2>&1 || true
+  fi
+}
+EOF
+chmod 0755 files/etc/init.d/95-xdr6088-clock-floor
+grep -q "START=01" files/etc/init.d/95-xdr6088-clock-floor || fail "clock floor START"
+# OpenWrt only runs /etc/init.d scripts with an /etc/rc.d/S* symlink
+ln -sfn ../init.d/95-xdr6088-clock-floor files/etc/rc.d/S0195-xdr6088-clock-floor
+test -L files/etc/rc.d/S0195-xdr6088-clock-floor || fail "clock floor rc.d symlink"
+
+# daeuniverse feed public key (https://openwrt.daeuniverse.org/public-key.pem)
+cat > files/etc/apk/keys/daeuniverse.pem <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERf20tmNBwLDuBwz+xqRCdbC2ZaRb
+NFtMWyDs1/vKUNWxLZ0gfHU0jxR9TV8vs6dGFXaoMeOBxD4S5ZYCYpMicQ==
+-----END PUBLIC KEY-----
+EOF
+chmod 0644 files/etc/apk/keys/daeuniverse.pem
+printf '%s\n' /etc/apk/keys/daeuniverse.pem > files/lib/upgrade/keep.d/apkkeys
+
+echo "== 5/6 config =="
+cp "$RECIPE_DIR/$CONFIG_FILE" .config || fail "copy config"
+make defconfig
+
+echo "== 6/6 defconfig assertions (grep -qx; defconfig silently drops some) =="
+while IFS= read -r sym; do
+    case "$sym" in ''|\#*) continue;; esac
+    case "$sym" in
+      '!'*)
+        grep -qxF "${sym#!}" .config && fail "FORBIDDEN selection present: ${sym#!}"
+        continue;;
+    esac
+    grep -qxF "$sym" .config || fail "defconfig dropped $sym"
+done <<'EOF'
+CONFIG_TARGET_mediatek=y
+CONFIG_TARGET_mediatek_filogic=y
+CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_tplink_tl-xdr6088=y
+CONFIG_PACKAGE_kmod-mt_wifi=y
+CONFIG_PACKAGE_kmod-conninfra=y
+CONFIG_PACKAGE_kmod-mediatek_hnat=y
+CONFIG_PACKAGE_kmod-warp=y
+CONFIG_PACKAGE_mtwifi-cfg=y
+CONFIG_PACKAGE_mtwifi-cfg-ucode=y
+CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
+CONFIG_PACKAGE_luci-app-turboacc-mtk=y
+CONFIG_PACKAGE_luci-app-eqos-mtk=y
+CONFIG_PACKAGE_fullconenat-nft=y
+CONFIG_PACKAGE_kmod-zram=y
+CONFIG_PACKAGE_zram-swap=y
+CONFIG_PACKAGE_tc=y
+CONFIG_PACKAGE_ip=y
+CONFIG_PACKAGE_kmod-sched-cake=y
+CONFIG_PACKAGE_kmod-ifb=y
+CONFIG_PACKAGE_iptables=y
+CONFIG_PACKAGE_kmod-ipt-ipopt=y
+CONFIG_PACKAGE_kmod-nfnetlink-queue=y
+CONFIG_PACKAGE_kmod-nft-queue=y
+CONFIG_PACKAGE_kmod-sched-bpf=y
+CONFIG_PACKAGE_kmod-tun=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-compat=y
+CONFIG_PACKAGE_luci-mod-admin-full=y
+CONFIG_PACKAGE_kmod-oaf=m
+CONFIG_PACKAGE_appfilter=m
+CONFIG_PACKAGE_luci-app-appfilter=m
+CONFIG_KERNEL_CGROUPS=y
+CONFIG_KERNEL_DEBUG_INFO_BTF=y
+CONFIG_KERNEL_FUNCTION_TRACER=y
+CONFIG_KERNEL_DYNAMIC_FTRACE=y
+# forbidden: sqm / honk must NOT be baked in
+!CONFIG_PACKAGE_sqm-scripts=y
+!CONFIG_PACKAGE_luci-app-sqm=y
+!CONFIG_PACKAGE_honk=y
+!CONFIG_PACKAGE_luci-app-honk=y
+# NOTE: CONFIG_KERNEL_DEBUG_INFO is implicit-select by BTF — never assert it.
+EOF
+
+echo "PREPARE-OK"

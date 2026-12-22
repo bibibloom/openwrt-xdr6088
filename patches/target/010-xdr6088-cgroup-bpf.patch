@@ -1,0 +1,10 @@
+--- a/target/linux/mediatek/filogic/config-6.12
++++ b/target/linux/mediatek/filogic/config-6.12
+@@ -342,6 +342,7 @@
+ CONFIG_NET_SELFTESTS=y
+ CONFIG_NET_VENDOR_MEDIATEK=y
+ CONFIG_NET_XGRESS=y
++CONFIG_CGROUP_BPF=y
+ CONFIG_NF_CONNTRACK=y
+ CONFIG_NF_DEFRAG_IPV4=y
+ CONFIG_NF_FLOW_TABLE=y
