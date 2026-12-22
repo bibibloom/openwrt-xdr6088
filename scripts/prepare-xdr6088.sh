@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# XDR6088 V3.0 recipe application.
+# XDR6088 V3 recipe application.
 # Run with working-directory = OpenWrt source tree (padavanonly
 # openwrt-24.10-6.6 pinned by the workflow). Env:
-#   RECIPE_DIR - path to this recipe checkout
-#   LAN_IP     - LAN address to preset (default 192.168.1.1)
+#   RECIPE_DIR       - path to this recipe checkout
+#   LAN_IP           - LAN address to preset (default 192.168.1.1)
+#   CONFIG_FILE      - recipe config path relative to RECIPE_DIR
+#                      (default configs/xdr6088-v3.config)
+#   EXPECTED_KERNEL  - kernel release to assert (default 6.6.133)
+#   UPSTREAM_REV     - if set: sync include/kernel-6.6 + generic patches from
+#                      immortalwrt/immortalwrt @ this commit (Run2 kernel bump)
 set -euo pipefail
 
 RECIPE_DIR="${RECIPE_DIR:?RECIPE_DIR must be set}"
 LAN_IP="${LAN_IP:-192.168.1.1}"
+CONFIG_FILE="${CONFIG_FILE:-configs/xdr6088-v3.config}"
+EXPECTED_KERNEL="${EXPECTED_KERNEL:-6.6.133}"
 OAF_REV="282ea051b10a4c0ffc67037d631793b655c50b9d"   # destan19/OpenAppFilter master 2026-12-02, pinned
 
 echo "== 1. Clone OpenAppFilter @ pin =="
@@ -22,12 +29,50 @@ test -f package/OpenAppFilter/oaf/Makefile
 test -f package/OpenAppFilter/open-app-filter/Makefile
 test -f package/OpenAppFilter/luci-app-oaf/Makefile
 
+echo "== 1b. Upstream kernel sync (EXPECTED_KERNEL=$EXPECTED_KERNEL) =="
+if [ -n "${UPSTREAM_REV:-}" ]; then
+    rm -rf /tmp/ups
+    git init -q /tmp/ups
+    git -C /tmp/ups remote add origin https://github.com/immortalwrt/immortalwrt.git
+    git -C /tmp/ups fetch -q --depth=1 origin "$UPSTREAM_REV"
+    git -C /tmp/ups checkout -q --detach FETCH_HEAD
+    grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" /tmp/ups/include/kernel-6.6 || {
+        echo "upstream kernel mismatch"; exit 1; }
+    # Union sync of generic kernel patches: upstream files win on same name,
+    # fork-only patches are preserved (fullconenat / pppoe GRO / motorcomm LED ...).
+    for dir in backport-6.6 pending-6.6 hack-6.6; do
+        mkdir -p "/tmp/keep/$dir"
+        for f in "target/linux/generic/$dir"/*.patch; do
+            b=$(basename "$f")
+            [ -e "/tmp/ups/target/linux/generic/$dir/$b" ] || cp "$f" "/tmp/keep/$dir/"
+        done
+        rm -rf "target/linux/generic/$dir"
+        cp -r "/tmp/ups/target/linux/generic/$dir" "target/linux/generic/$dir"
+        cp "/tmp/keep/$dir"/*.patch "target/linux/generic/$dir/" 2>/dev/null || true
+        echo "  $dir: $(ls "target/linux/generic/$dir" | wc -l) patches ($(ls "/tmp/keep/$dir" 2>/dev/null | wc -l) fork-only kept)"
+    done
+    cp /tmp/ups/include/kernel-6.6 include/kernel-6.6
+    grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" include/kernel-6.6
+    echo "upstream kernel sync done"
+fi
+grep -F "LINUX_VERSION-6.6 = ${EXPECTED_KERNEL#6.6}" include/kernel-6.6 || {
+    echo "ASSERTION FAILED: include/kernel-6.6 is not $EXPECTED_KERNEL"; exit 1; }
+
 echo "== 2. Feeds =="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
+# Record feed revisions so every artifact is traceable.
+{
+    for d in feeds/packages feeds/luci feeds/routing feeds/telephony; do
+        if git -C "$d" rev-parse HEAD >/dev/null 2>&1; then
+            printf '%s %s %s\n' "$d" "$(git -C "$d" log -1 --format=%H)" "$(git -C "$d" log -1 --format=%cs)"
+        fi
+    done
+} > feeds-commits.txt
+cat feeds-commits.txt
 
-echo "== 3. Rootfs overlay: NTP + LAN preset =="
-mkdir -p files/etc/uci-defaults
+echo "== 3. Rootfs overlay: NTP + LAN preset + zram + memory sysctl =="
+mkdir -p files/etc/uci-defaults files/etc/sysctl.d
 cat > files/etc/uci-defaults/99-xdr6088 <<EOF
 #!/bin/sh
 uci -q batch <<'UCI'
@@ -39,12 +84,22 @@ add_list system.ntp.server='time.cloudflare.com'
 set system.ntp.enabled='1'
 set system.ntp.enable_server='1'
 set network.lan.ipaddr='${LAN_IP}'
+set system.@system[0].zram_size_mb='256'
+set system.@system[0].zram_comp_algo='zstd'
 commit
 UCI
 EOF
+cat > files/etc/sysctl.d/10-xdr6088-mem.conf <<'EOF'
+# XDR6088 V3 memory tuning (512MB RAM + 256MB zstd zram swap)
+vm.swappiness=150
+vm.page-cluster=0
+vm.dirty_background_bytes=16777216
+vm.dirty_bytes=50331648
+vm.watermark_scale_factor=50
+EOF
 
 echo "== 4. Config =="
-cp "$RECIPE_DIR/configs/xdr6088-v3.config" .config
+cp "$RECIPE_DIR/$CONFIG_FILE" .config
 make defconfig
 
 echo "== 5. Assertions (fail fast before a 90-min build) =="
@@ -71,5 +126,12 @@ CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-lib-jsonc=y
 CONFIG_KERNEL_DEBUG_INFO_BTF=y
 CONFIG_KERNEL_DYNAMIC_FTRACE=y
+CONFIG_PACKAGE_kmod-zram=y
+CONFIG_PACKAGE_zram-swap=y
+CONFIG_PACKAGE_kmod-lib-zstd=y
 EOF
+if [ -n "${UPSTREAM_REV:-}" ]; then
+    grep -qx "CONFIG_ZRAM_DEF_COMP_ZSTD=y" .config || {
+        echo "ASSERTION FAILED: missing CONFIG_ZRAM_DEF_COMP_ZSTD=y"; exit 1; }
+fi
 echo "All config assertions passed."

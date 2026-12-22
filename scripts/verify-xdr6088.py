@@ -18,7 +18,7 @@ import sys
 import tarfile
 
 BOARD = "tplink_tl-xdr6088"
-EXPECTED_KERNEL = "6.6.133"
+EXPECTED_KERNEL_DEFAULT = "6.6.133"
 
 # Built into the image (kernel side + baseline + SQM + OAF deps).
 REQUIRED_PACKAGES = (
@@ -137,7 +137,7 @@ def fit_decompress_kernel(kernel):
     return payload
 
 
-def check_kernel(kernel, failures):
+def check_kernel(kernel, failures, expected_kernel):
     # FIT: kernel-1 must be compressed as lzma; dtb node carries the DT.
     raw = fit_decompress_kernel(kernel)
     print("kernel Image size:", len(raw))
@@ -150,12 +150,12 @@ def check_kernel(kernel, failures):
     if raw.find(b"\x9f\xeb") < 0:
         failures.append("BTF magic not found in kernel Image")
     # kernel release banner
-    banner = b"Linux version " + EXPECTED_KERNEL.encode()
+    banner = b"Linux version " + expected_kernel.encode()
     if raw.find(banner) < 0:
-        failures.append("kernel banner %s not found" % EXPECTED_KERNEL)
+        failures.append("kernel banner %s not found" % expected_kernel)
 
 
-def check_packages(opkg_status_path, failures):
+def check_packages(opkg_status_path, failures, extra_required):
     text = open(opkg_status_path, encoding="utf-8", errors="replace").read()
     installed = set()
     pkg = None
@@ -165,7 +165,7 @@ def check_packages(opkg_status_path, failures):
         elif line.startswith("Status: ") and pkg and " installed" in line:
             installed.add(pkg)
     print("installed packages in image:", len(installed))
-    for p in REQUIRED_PACKAGES:
+    for p in tuple(REQUIRED_PACKAGES) + tuple(extra_required):
         variants = ALTERNATIVE_NAMES.get(p, (p,))
         ok = any(v in installed for v in variants)
         print("  %-38s %s%s" % (p, "OK" if ok else "MISSING", "" if ok else " (tried %s)" % ", ".join(variants)))
@@ -183,6 +183,8 @@ def main():
     ap.add_argument("--image", required=True)
     ap.add_argument("--opkg-status", required=True)
     ap.add_argument("--expected-sha256")
+    ap.add_argument("--expected-kernel", default=EXPECTED_KERNEL_DEFAULT)
+    ap.add_argument("--require-zram", action="store_true")
     args = ap.parse_args()
 
     failures = []
@@ -201,8 +203,9 @@ def main():
         sys.exit(1)
 
     check_fwtool_metadata(data, failures)
-    check_kernel(kernel, failures)
-    check_packages(args.opkg_status, failures)
+    check_kernel(kernel, failures, args.expected_kernel)
+    extra = ("kmod-zram", "zram-swap", "kmod-lib-zstd") if args.require_zram else ()
+    check_packages(args.opkg_status, failures, extra)
 
     if failures:
         print("\nVERIFICATION FAILED:")
