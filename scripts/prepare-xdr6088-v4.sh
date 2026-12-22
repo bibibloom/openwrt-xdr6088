@@ -19,12 +19,13 @@ patch -p1 --forward < "$RECIPE_DIR/patches/target/010-xdr6088-cgroup-bpf.patch" 
 grep -qx "CONFIG_CGROUP_BPF=y" target/linux/mediatek/filogic/config-6.12 || fail "CGROUP_BPF not in filogic config"
 
 # V8-Lzma craft: FIT kernel compression gzip -> lzma (XDR common recipe only)
-if ! grep -q 'KERNEL := kernel-bin | lzma' target/linux/mediatek/image/filogic.mk; then
+# NOTE: re-entry guard MUST be the XDR-unique marker. 'KERNEL := kernel-bin | lzma'
+# matches other devices' pre-existing lines and would silently skip the patch.
+XDR_LZMA_MARKER='fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs'
+if ! grep -qF "$XDR_LZMA_MARKER" target/linux/mediatek/image/filogic.mk; then
     patch -p1 --forward < "$RECIPE_DIR/patches/target/011-xdr6088-lzma-compression.patch" || fail "lzma patch"
 fi
-grep -q 'KERNEL := kernel-bin | lzma' target/linux/mediatek/image/filogic.mk || fail "lzma KERNEL line missing"
-# XDR-unique guard marker (rule 6: never match recovery lines)
-grep -q 'fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs' target/linux/mediatek/image/filogic.mk \
+grep -qF "$XDR_LZMA_MARKER" target/linux/mediatek/image/filogic.mk \
     || fail "lzma guard marker missing"
 
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
