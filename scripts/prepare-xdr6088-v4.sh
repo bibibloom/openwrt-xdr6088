@@ -143,6 +143,14 @@ CONFIG_MTK_WLAN_HOOK=y
 CONFIG_MTK_FAST_NAT_SUPPORT=y
 CONFIG_MTK_WHNAT_SUPPORT=m
 CONFIG_MTK_WARP_V2=y
+# mt_wifi 20250408 tarball required features (run7 fix; full block in config)
+CONFIG_MTK_APCLI_SUPPORT=y
+CONFIG_MTK_DOT11K_RRM_SUPPORT=y
+CONFIG_MTK_MAP_SUPPORT=y
+CONFIG_MTK_MT_AP_SUPPORT=m
+CONFIG_MTK_WIFI_MODE_AP=m
+CONFIG_MTK_MBSS_SUPPORT=y
+CONFIG_MTK_MT_WIFI_DRIVER_VERSION_7673=y
 # mtwifi-cfg (lua) conflicts with mtwifi-cfg-ucode — ucode variant only
 CONFIG_PACKAGE_mtwifi-cfg-ucode=y
 !CONFIG_PACKAGE_mtwifi-cfg=y
