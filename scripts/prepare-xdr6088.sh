@@ -40,14 +40,21 @@ if [ -n "${UPSTREAM_REV:-}" ]; then
         echo "upstream kernel mismatch"; exit 1; }
     # Union sync of generic kernel patches: upstream files win on same name.
     # fork-only patches are preserved per directory:
-    #  - pending-6.6 / hack-6.6: all kept (fork features: fullconenat,
-    #    pppoe GRO, motorcomm LED, MIPS reverts, ...)
-    #  - backport-6.6: NONE kept. Every fork-only backport is already baked
-    #    into stable 6.6.159 / squashed upstream (624 ppp IFF_NO_QUEUE,
-    #    700 dummy-netdev-allocator, 702 aquantia split, 713 at803x->qcom
-    #    move, 790-41 mt7530 rename, 750-01 ext_abilities helper - verified
-    #    zero references to genphy_c45_pma_read_ext_abilities across all 27
-    #    candidate fork mediatek patches; run 50942306435 lesson).
+    #  - pending-6.6: all kept EXCEPT a verified drop-list (below)
+    #  - hack-6.6: all kept
+    #  - backport-6.6: NONE kept (all baked into stable 6.6.159; see below)
+    # Drop-list rationale, each verified individually (runs 50930763838 /
+    # 50942306435 / 50951167029 lessons + local patch dry-run vs v6.6.159):
+    #  - backport fork-only (624 ppp IFF_NO_QUEUE, 700 dummy-netdev-allocator,
+    #    702 aquantia split, 713 at803x->qcom move, 790-41 mt7530 rename,
+    #    750-01 ext_abilities orphan): already in stable 6.6.159 or dead code
+    #  - pending 360/361 MIPS TLB reverts: revert the OLD uniquification
+    #    implementation; 6.6.159 rewrote it (r4k_tlb_uniquify_read/tlbent) and
+    #    upstream ImmortalWrt dropped these reverts when moving to 6.6.159.
+    #    XDR6088 is ARM64 - MIPS-only patches have no effect on this target.
+    #  - pending 980 thermal tmon: fix already present in v6.6.159 sources
+    # Verified applicable on 6.6.159 via local dry-run: 650 pppoe GRO,
+    # 682 fullconenat, 763 motorcomm LED (hack).
     for dir in backport-6.6 pending-6.6 hack-6.6; do
         mkdir -p "/tmp/keep/$dir"
         for f in "target/linux/generic/$dir"/*.patch; do
@@ -56,7 +63,14 @@ if [ -n "${UPSTREAM_REV:-}" ]; then
         done
         rm -rf "target/linux/generic/$dir"
         cp -r "/tmp/ups/target/linux/generic/$dir" "target/linux/generic/$dir"
-        if [ "$dir" != "backport-6.6" ]; then
+        if [ "$dir" = "pending-6.6" ]; then
+            for f in "/tmp/keep/$dir"/*.patch; do
+                case "$(basename "$f")" in
+                    360-*|361-*|980-*) ;; # drop-list
+                    *) cp "$f" "target/linux/generic/$dir/" ;;
+                esac
+            done
+        elif [ "$dir" = "hack-6.6" ]; then
             cp "/tmp/keep/$dir"/*.patch "target/linux/generic/$dir/" 2>/dev/null || true
         fi
         echo "  $dir: $(ls "target/linux/generic/$dir" | wc -l) patches ($(ls "/tmp/keep/$dir" 2>/dev/null | wc -l) fork-only found, $(ls "/tmp/keep/$dir" 2>/dev/null | grep -c . || true) scanned)"
