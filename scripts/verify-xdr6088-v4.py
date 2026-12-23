@@ -27,6 +27,9 @@ REQUIRED = [
     # closed wifi stack
     "kmod-mt_wifi", "kmod-conninfra", "kmod-mediatek_hnat", "kmod-warp",
     "mtwifi-cfg-ucode", "luci-app-mtwifi-cfg",
+    # wifi-dats with first_card_name=MT7986 (V4.1 freeze root cause:
+    # default card name MT7981 ships the wrong l1profile/dat set)
+    "wifi-dats",
     # accel UI
     "luci-app-turboacc-mtk", "luci-app-eqos-mtk",
     # fullconenat (25.12: kernel nft fullcone; firewall option fullcone 1)

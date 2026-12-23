@@ -192,6 +192,11 @@ CONFIG_TARGET_mediatek_filogic=y
 CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_tplink_tl-xdr6088=y
 CONFIG_PACKAGE_kmod-mt_wifi=y
 CONFIG_PACKAGE_kmod-conninfra=y
+# wifi-dats root-cause fix (V4.1 freeze): first_card_name defaults to MT7981,
+# shipping mt7981 l1profile+dat on a 7986 board -> driver init freeze.
+CONFIG_PACKAGE_wifi-dats=y
+CONFIG_first_card=y
+CONFIG_first_card_name="MT7986"
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
 CONFIG_PACKAGE_kmod-warp=y
 # warp v2 chain (run6 fix): WARP_VERSION has no filogic default in 25.12 -> was 1
