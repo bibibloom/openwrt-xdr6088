@@ -99,16 +99,20 @@ def main() -> int:
 
     if args.filogic_mk:
         mk = Path(args.filogic_mk).read_text(encoding="utf-8", errors="replace")
-        # scope to the XDR6088 device block: sibling devices (xdr4288/3068/...)
-        # legitimately keep gzip via the shared tplink_tl-xdr-common macro
+        # The 011 patch modifies the shared Device/tplink_tl-xdr-common macro
+        # (the xdr6088 block only inherits it), so scope checks to that block.
         m = re.search(
-            r"define Device/tplink_tl-xdr6088\b.*?\bendef", mk, re.S)
+            r"define Device/tplink_tl-xdr-common\b.*?\bendef", mk, re.S)
         block = m.group(0) if m else ""
+        x = re.search(
+            r"define Device/tplink_tl-xdr6088\b.*?\bendef", mk, re.S)
+        xdr_block = x.group(0) if x else ""
         if "fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" not in block:
-            print("FAIL LZMA guard marker missing in filogic.mk (xdr6088 block)")
+            print("FAIL LZMA guard marker missing in filogic.mk (xdr-common block)")
             rc = 1
-        elif "fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" in block:
-            print("FAIL gzip still present for sysupgrade.itb (xdr6088 block)")
+        elif "fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" in block \
+                or "fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" in xdr_block:
+            print("FAIL gzip still present for sysupgrade.itb (xdr-common/xdr6088)")
             rc = 1
 
     if args.artifacts_dir:
