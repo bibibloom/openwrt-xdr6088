@@ -161,6 +161,7 @@ jobs:
             --filogic-mk target/linux/mediatek/image/filogic.mk \
             --platform-sh target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh \
             --xdr-dtsi target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi \
+            --wifi-hotplug package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect \
             --sysupgrade-bin bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-tplink_tl-xdr6088-squashfs-sysupgrade.bin \
             --artifacts-dir bin/targets/mediatek/filogic
 

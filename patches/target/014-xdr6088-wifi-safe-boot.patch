@@ -1,0 +1,19 @@
+--- a/package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect
++++ b/package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect
+@@ -5,5 +5,15 @@
+ 		need_up=1
+ 	fi
+ 	/sbin/wifi config
+-	[ "$need_up" = "1" ] && /sbin/wifi up
++	# V4.2 diagnosis: NEVER auto-up the closed mt_wifi driver on boot.
++	# On xdr6088 the auto-up path hard-freezes the kernel (DHCP works,
++	# then ICMP/SSH/HTTP all time out - whole box dead). Manual bring-up:
++	#   touch /etc/wifi-enabled && wifi up
++	[ "$need_up" = "1" ] && [ -f /etc/wifi-enabled ] && /sbin/wifi up
++	if [ ! -f /etc/wifi-enabled ]; then
++		for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device.*/\1/p"); do
++			uci -q set "wireless.$r.disabled=1"
++		done
++		uci -q commit wireless
++	fi
+ }

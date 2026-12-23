@@ -122,6 +122,21 @@ def check_dtsi(path: Path) -> list:
     return errs
 
 
+def check_wifi_hotplug(path: Path) -> list:
+    # V4.1 real-hw freeze (2026-12-23): hotplug auto-ran `wifi up` and the
+    # closed driver froze the whole kernel. The gate must be present and the
+    # unconditional up call must be gone.
+    errs = []
+    sh = path.read_text(encoding="utf-8", errors="replace")
+    if "/etc/wifi-enabled" not in sh:
+        errs.append("wifi hotplug: /etc/wifi-enabled gate missing")
+    if '[ "$need_up" = "1" ] && /sbin/wifi up' in sh:
+        errs.append("wifi hotplug: unconditional `wifi up` still present")
+    if "wifi config" not in sh:
+        errs.append("wifi hotplug: `wifi config` call missing")
+    return errs
+
+
 def check_sysupgrade_bin(path: Path) -> list:
     errs = []
     try:
@@ -155,6 +170,7 @@ def main() -> int:
     ap.add_argument("--filogic-mk", default=None)
     ap.add_argument("--platform-sh", default=None)
     ap.add_argument("--xdr-dtsi", default=None)
+    ap.add_argument("--wifi-hotplug", default=None)
     ap.add_argument("--sysupgrade-bin", default=None)
     ap.add_argument("--artifacts-dir", default=None)
     args = ap.parse_args()
@@ -182,6 +198,8 @@ def main() -> int:
         errs += check_platform_sh(Path(args.platform_sh))
     if args.xdr_dtsi:
         errs += check_dtsi(Path(args.xdr_dtsi))
+    if args.wifi_hotplug:
+        errs += check_wifi_hotplug(Path(args.wifi_hotplug))
     if args.sysupgrade_bin:
         errs += check_sysupgrade_bin(Path(args.sysupgrade_bin))
 

@@ -52,6 +52,18 @@ grep -q 'rootdisk' "$DTSI" && fail "rootdisk property still present in dtsi"
 grep -q 'ubi-volume-fit' "$DTSI" && fail "fit volume node still present in dtsi"
 grep -q 'label = "ubi"' "$DTSI" || fail "ubi partition missing in dtsi"
 
+# 014 = wifi safe boot (V4.1 real-hw lesson 2026-12-23: boot -> DHCP OK ->
+# hotplug 10-mtwifi-detect auto-runs `wifi up` -> closed driver hard-freezes
+# the whole kernel; ICMP/SSH/HTTP all dead, only DHCP had worked).
+# Gate auto-up + generated radios behind /etc/wifi-enabled flag file.
+WIFI_HOTPLUG=package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect
+if ! grep -q '/etc/wifi-enabled' "$WIFI_HOTPLUG"; then
+    patch -p1 --forward < "$RECIPE_DIR/patches/target/014-xdr6088-wifi-safe-boot.patch" || fail "wifi-safe-boot patch"
+fi
+grep -q '/etc/wifi-enabled' "$WIFI_HOTPLUG" || fail "wifi-enabled gate missing in hotplug detect"
+grep -qF '[ "$need_up" = "1" ] && /sbin/wifi up' "$WIFI_HOTPLUG" && fail "unconditional wifi up still present"
+sh -n "$WIFI_HOTPLUG" || fail "hotplug detect syntax broken"
+
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
 cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
 n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch | wc -l)
@@ -128,6 +140,28 @@ grep -q "START=01" files/etc/init.d/95-xdr6088-clock-floor || fail "clock floor 
 # OpenWrt only runs /etc/init.d scripts with an /etc/rc.d/S* symlink
 ln -sfn ../init.d/95-xdr6088-clock-floor files/etc/rc.d/S0195-xdr6088-clock-floor
 test -L files/etc/rc.d/S0195-xdr6088-clock-floor || fail "clock floor rc.d symlink"
+
+# Second line of defense for wifi safe boot (runs S15, network is S20):
+# force every wifi-device section disabled unless the operator flag exists.
+# Covers later boots where /etc/config/wireless persists and netifd would
+# otherwise bring up radios before the hotplug hook re-disables them.
+cat > files/etc/init.d/xdr-safe-wifi <<'EOF'
+#!/bin/sh /etc/rc.common
+START=15
+boot() {
+  [ -f /etc/wifi-enabled ] && return 0
+  [ -f /etc/config/wireless ] || return 0
+  for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device.*/\1/p"); do
+    uci -q set "wireless.$r.disabled=1"
+  done
+  uci -q commit wireless
+  logger -t xdr-safe-wifi "radios disabled (no /etc/wifi-enabled); enable with: touch /etc/wifi-enabled && wifi up"
+}
+EOF
+chmod 0755 files/etc/init.d/xdr-safe-wifi
+sh -n files/etc/init.d/xdr-safe-wifi || fail "xdr-safe-wifi syntax"
+ln -sfn ../init.d/xdr-safe-wifi files/etc/rc.d/S15xdr-safe-wifi
+test -L files/etc/rc.d/S15xdr-safe-wifi || fail "xdr-safe-wifi rc.d symlink"
 
 # daeuniverse feed public key (https://openwrt.daeuniverse.org/public-key.pem)
 cat > files/etc/apk/keys/daeuniverse.pem <<'EOF'
