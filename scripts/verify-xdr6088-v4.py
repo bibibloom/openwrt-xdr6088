@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
-"""XDR6088 V4.0 firmware verification.
+"""XDR6088 V4.1 firmware verification.
 
-Checks manifest (apk world), artifacts and marker strings:
+V4.1 = V4.0 feature set on the V3-lineage stock UBI layout:
+  - image format: sysupgrade-tar (.bin), NOT fitblk .itb (12-23 brick lesson)
+  - upgrade route: platform.sh xdr6088 -> nand_do_upgrade(kernel/rootfs volumes)
+  - DTS: stock partition/volume map, no fitblk chosen/rootdisk
+
+Checks:
   - kernel 6.12.118 (expected-kernel)
-  - required package closure (closed wifi stack, accel, zram inert,
-    SQM deps, honk deps, LuCI, fullconenat)
-  - forbidden: sqm-scripts / luci-app-sqm / honk / luci-app-honk
-               / appfilter stack must NOT be installed
+  - required package closure / forbidden packages (apk manifest)
+  - filogic.mk xdr-common: tar recipe + lzma FIT kernel, no external-with-rootfs
+  - platform.sh: xdr6088 routes to nand_do_upgrade with kernel/rootfs volumes
+  - dtsi: fitblk artifacts gone, ubi partition plain
+  - sysupgrade.bin tar structure: CONTROL board + FIT kernel + squashfs root
   - artifacts exist and non-empty
-  - LZMA guard marker in filogic.mk (fit lzma ... external-with-rootfs)
 
 Exit code 0 = all green.
 """
 import argparse
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 REQUIRED = [
     # closed wifi stack
     "kmod-mt_wifi", "kmod-conninfra", "kmod-mediatek_hnat", "kmod-warp",
     "mtwifi-cfg-ucode", "luci-app-mtwifi-cfg",
-    # external rootfs / fitblk image mechanism
-    "fitblk",
     # accel UI
     "luci-app-turboacc-mtk", "luci-app-eqos-mtk",
     # fullconenat (25.12: kernel nft fullcone; firewall option fullcone 1)
@@ -46,7 +50,7 @@ FORBIDDEN = [
 ]
 
 ARTIFACT_PATTERNS = [
-    "*xdr6088*squashfs-sysupgrade.itb",
+    "*xdr6088*squashfs-sysupgrade.bin",
     "*xdr6088*initramfs-recovery.itb",
     "*xdr6088*preloader.bin",
     "*xdr6088*bl31-uboot.fip",
@@ -59,74 +63,143 @@ def parse_manifest(path: Path) -> set:
         line = line.strip()
         if not line:
             continue
-        # `make manifest` lines look like "<name> - <version>" (apk/opkg style)
         name = line.split(" ")[0]
         if name:
             pkgs.add(name)
     return pkgs
 
 
+def check_filogic_mk(path: Path) -> list:
+    errs = []
+    mk = path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"define Device/tplink_tl-xdr-common\b.*?\bendef", mk, re.S)
+    if not m:
+        return ["xdr-common block not found in filogic.mk"]
+    block = m.group(0)
+    if "IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata" not in block:
+        errs.append("filogic.mk: tar image marker missing in xdr-common block")
+    if "KERNEL := kernel-bin | lzma | fit lzma" not in block:
+        errs.append("filogic.mk: lzma FIT kernel line missing in xdr-common block")
+    if "external-with-rootfs" in block:
+        errs.append("filogic.mk: fitblk external-with-rootfs still present")
+    if "sysupgrade.itb" in block:
+        errs.append("filogic.mk: sysupgrade.itb recipe still present")
+    if "fit gzip" in block:
+        errs.append("filogic.mk: fit gzip still present")
+    return errs
+
+
+def check_platform_sh(path: Path) -> list:
+    errs = []
+    sh = path.read_text(encoding="utf-8", errors="replace")
+    idx = sh.find("tplink,tl-xdr6088")
+    if idx < 0:
+        return ["platform.sh: tplink,tl-xdr6088 not found"]
+    end = sh.find(";;", idx)
+    route = sh[idx:end]
+    if "nand_do_upgrade" not in route:
+        errs.append("platform.sh: xdr6088 case does not route to nand_do_upgrade")
+    if 'CI_KERNPART="kernel"' not in route:
+        errs.append('platform.sh: CI_KERNPART="kernel" missing in xdr route')
+    if 'CI_ROOTPART="rootfs"' not in route:
+        errs.append('platform.sh: CI_ROOTPART="rootfs" missing in xdr route')
+    # the fit_do_upgrade case must NOT contain any xdr device anymore
+    fit_end = sh.find('fit_do_upgrade "$1"')
+    fit_start = sh.rfind("case", 0, fit_end) if fit_end > 0 else -1
+    if fit_start >= 0 and "tplink,tl-xdr6088" in sh[fit_start:fit_end]:
+        errs.append("platform.sh: xdr6088 still listed in the fit_do_upgrade case")
+    return errs
+
+
+def check_dtsi(path: Path) -> list:
+    errs = []
+    dts = path.read_text(encoding="utf-8", errors="replace")
+    for bad in ("root=/dev/fit0", "rootdisk", "ubi-volume-fit", 'volname = "fit"'):
+        if bad in dts:
+            errs.append(f"dtsi: fitblk artifact still present: {bad}")
+    if 'label = "ubi"' not in dts:
+        errs.append("dtsi: ubi partition missing")
+    return errs
+
+
+def check_sysupgrade_bin(path: Path) -> list:
+    errs = []
+    try:
+        with tarfile.open(path) as t:
+            members = {m.name.split("/")[-1]: m for m in t.getmembers() if "/" in m.name}
+            if "CONTROL" not in members:
+                return ["sysupgrade.bin: CONTROL member missing"]
+            ctrl = t.extractfile(members["CONTROL"]).read().decode(errors="replace")
+            if "BOARD=tplink_tl-xdr6088" not in ctrl:
+                errs.append(f"sysupgrade.bin: CONTROL board mismatch: {ctrl.strip()}")
+            if "kernel" not in members:
+                return ["sysupgrade.bin: kernel member missing"]
+            if "root" not in members:
+                return ["sysupgrade.bin: root member missing"]
+            k = t.extractfile(members["kernel"]).read(4)
+            if k != bytes.fromhex("d00dfeed"):
+                errs.append(f"sysupgrade.bin: kernel member is not a FIT image (magic={k.hex()})")
+            r = t.extractfile(members["root"]).read(4)
+            if r != bytes.fromhex("68737173"):
+                errs.append(f"sysupgrade.bin: root member is not squashfs (magic={r.hex()})")
+    except tarfile.TarError as e:
+        return [f"sysupgrade.bin: not a valid tar: {e}"]
+    return errs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", required=True, help="make manifest output")
+    ap.add_argument("--manifest", required=True)
     ap.add_argument("--expected-kernel", default="6.12.118")
-    ap.add_argument("--kernel-version-file", default=None,
-                    help="target/linux/generic/kernel-6.12 style file to confirm version")
-    ap.add_argument("--filogic-mk", default=None,
-                    help="target/linux/mediatek/image/filogic.mk for LZMA marker")
-    ap.add_argument("--artifacts-dir", default=None,
-                    help="bin/targets/mediatek/filogic directory")
+    ap.add_argument("--kernel-version-file", default=None)
+    ap.add_argument("--filogic-mk", default=None)
+    ap.add_argument("--platform-sh", default=None)
+    ap.add_argument("--xdr-dtsi", default=None)
+    ap.add_argument("--sysupgrade-bin", default=None)
+    ap.add_argument("--artifacts-dir", default=None)
     args = ap.parse_args()
 
     rc = 0
-    pkgs = parse_manifest(Path(args.manifest))
+    errs = []
 
+    pkgs = parse_manifest(Path(args.manifest))
     missing = [p for p in REQUIRED if p not in pkgs]
     if missing:
-        print("FAIL missing required packages:", ", ".join(missing))
-        rc = 1
+        errs.append("missing required packages: " + ", ".join(missing))
     present_forbidden = [p for p in FORBIDDEN if p in pkgs]
     if present_forbidden:
-        print("FAIL forbidden packages installed:", ", ".join(present_forbidden))
-        rc = 1
+        errs.append("forbidden packages installed: " + ", ".join(present_forbidden))
 
     if args.kernel_version_file:
         kv = Path(args.kernel_version_file).read_text()
         want = f"LINUX_VERSION-6.12 = .{args.expected_kernel.split('.')[-1]}"
         if want not in kv:
-            print(f"FAIL kernel version marker '{want}' not found")
-            rc = 1
+            errs.append(f"kernel version marker '{want}' not found")
 
     if args.filogic_mk:
-        mk = Path(args.filogic_mk).read_text(encoding="utf-8", errors="replace")
-        # The 011 patch modifies the shared Device/tplink_tl-xdr-common macro
-        # (the xdr6088 block only inherits it), so scope checks to that block.
-        m = re.search(
-            r"define Device/tplink_tl-xdr-common\b.*?\bendef", mk, re.S)
-        block = m.group(0) if m else ""
-        x = re.search(
-            r"define Device/tplink_tl-xdr6088\b.*?\bendef", mk, re.S)
-        xdr_block = x.group(0) if x else ""
-        if "fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" not in block:
-            print("FAIL LZMA guard marker missing in filogic.mk (xdr-common block)")
-            rc = 1
-        elif "fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" in block \
-                or "fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs" in xdr_block:
-            print("FAIL gzip still present for sysupgrade.itb (xdr-common/xdr6088)")
-            rc = 1
+        errs += check_filogic_mk(Path(args.filogic_mk))
+    if args.platform_sh:
+        errs += check_platform_sh(Path(args.platform_sh))
+    if args.xdr_dtsi:
+        errs += check_dtsi(Path(args.xdr_dtsi))
+    if args.sysupgrade_bin:
+        errs += check_sysupgrade_bin(Path(args.sysupgrade_bin))
 
     if args.artifacts_dir:
         d = Path(args.artifacts_dir)
         for pat in ARTIFACT_PATTERNS:
-            hits = list(d.glob(pat))
-            real = [h for h in hits if h.stat().st_size > 1024]
-            if not real:
-                print(f"FAIL artifact missing or too small: {pat}")
-                rc = 1
+            hits = [h for h in d.glob(pat) if h.stat().st_size > 1024]
+            if not hits:
+                errs.append(f"artifact missing or too small: {pat}")
 
-    if rc == 0:
+    if errs:
+        for e in errs:
+            print("FAIL", e)
+        rc = 1
+    else:
         print(f"VERIFY-OK kernel={args.expected_kernel} "
-              f"packages={len(pkgs)} required={len(REQUIRED)} forbidden=0")
+              f"packages={len(pkgs)} required={len(REQUIRED)} forbidden=0 "
+              "format=sysupgrade-tar(stock-ubi)")
     return rc
 
 

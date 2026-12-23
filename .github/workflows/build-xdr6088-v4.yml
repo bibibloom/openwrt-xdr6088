@@ -1,4 +1,4 @@
-name: Build TP-Link XDR6088 V4.0 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed)
+name: Build TP-Link XDR6088 V4.1 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       release_tag:
         description: 'Release 标签（仅在 publish_release 为 true 时使用）'
         required: false
-        default: 'v4.0-19216861'
+        default: 'v4.1-19216861'
       publish_release:
         description: '是否同时发布公开 Release'
         required: false
@@ -125,7 +125,17 @@ jobs:
             grep -q "$m" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
               || { echo "FAIL: fix2 marker missing: $m"; exit 1; }
           done
-          echo "bake-ins OK (66 patches, clock/feed/key, LZMA markers)"
+          # V4.1 image format bake-ins (12-23 brick lesson: format must be tar,
+          # upgrade route must be nand_do_upgrade, DTS must be stock layout)
+          sed -n '/define Device\/tplink_tl-xdr-common/,/^endef/p' target/linux/mediatek/image/filogic.mk \
+            | grep -q 'IMAGE/sysupgrade.bin := sysupgrade-tar' \
+            || { echo 'FAIL: tar image recipe missing'; exit 1; }
+          awk '/tplink,tl-xdr6088/,/;;/' target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh \
+            | grep -q 'nand_do_upgrade' \
+            || { echo 'FAIL: xdr6088 upgrade route is not nand_do_upgrade'; exit 1; }
+          grep -q 'root=/dev/fit0' target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi \
+            && { echo 'FAIL: fitblk bootargs still in dtsi'; exit 1; }
+          echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format markers)"
 
       - name: Build firmware
         working-directory: openwrt-25.12
@@ -149,13 +159,16 @@ jobs:
             --expected-kernel 6.12.118 \
             --kernel-version-file target/linux/generic/kernel-6.12 \
             --filogic-mk target/linux/mediatek/image/filogic.mk \
+            --platform-sh target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh \
+            --xdr-dtsi target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi \
+            --sysupgrade-bin bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-tplink_tl-xdr6088-squashfs-sysupgrade.bin \
             --artifacts-dir bin/targets/mediatek/filogic
 
       - name: Collect artifacts + sha256
         working-directory: openwrt-25.12
         run: |
           mkdir -p artifacts
-          cp bin/targets/mediatek/filogic/*sysupgrade.itb artifacts/ 2>/dev/null || true
+          cp bin/targets/mediatek/filogic/*squashfs-sysupgrade.bin artifacts/ 2>/dev/null || true
           cp bin/targets/mediatek/filogic/*recovery.itb artifacts/ 2>/dev/null || true
           cp bin/targets/mediatek/filogic/*preloader.bin artifacts/ 2>/dev/null || true
           cp bin/targets/mediatek/filogic/*bl31-uboot.fip artifacts/ 2>/dev/null || true
@@ -164,12 +177,12 @@ jobs:
             -o -name 'luci-app-appfilter*.apk' | xargs -r cp -t artifacts/
           cp manifest.txt artifacts/manifest.txt
           cp feeds-commits.txt artifacts/feeds-commits.txt
-          cd artifacts && sha256sum * > sha256sums-v4.0.txt && cd ..
+          cd artifacts && sha256sum * > sha256sums-v4.1.txt && cd ..
           ls -la artifacts/
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xdr6088-v4.0-firmware
+          name: xdr6088-v4.1-firmware
           path: openwrt-25.12/artifacts/
           retention-days: 30

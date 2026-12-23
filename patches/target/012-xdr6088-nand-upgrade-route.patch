@@ -1,0 +1,31 @@
+--- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+@@ -165,10 +165,6 @@
+ 	tplink,tl-7dr7230-v1|\
+ 	tplink,tl-7dr7230-v2|\
+ 	tplink,tl-7dr7250-v1|\
+-	tplink,tl-xdr4288|\
+-	tplink,tl-xdr6086|\
+-	tplink,tl-xdr6088|\
+-	tplink,tl-xtr8488|\
+ 	viettel,32x6|\
+ 	viettel,nr3053|\
+ 	wavlink,wl-wnt100x3-ubootmod|\
+@@ -180,6 +176,17 @@
+ 	zyxel,wx5600-t0-ubootmod)
+ 		fit_do_upgrade "$1"
+ 		;;
++	tplink,tl-xdr4288|\
++	tplink,tl-xdr6086|\
++	tplink,tl-xdr6088|\
++	tplink,tl-xtr8488)
++		# V3-lineage stock layout: tar kernel/root -> UBI volumes
++		# kernel/rootfs (nand_do_upgrade), NOT the fitblk 'fit' volume.
++		CI_UBIPART="ubi"
++		CI_KERNPART="kernel"
++		CI_ROOTPART="rootfs"
++		nand_do_upgrade "$1"
++		;;
+ 	acer,predator-w6|\
+ 	acer,predator-w6d|\
+ 	acer,vero-w6m|\

@@ -18,15 +18,39 @@ echo "== 2/6 target patches =="
 patch -p1 --forward < "$RECIPE_DIR/patches/target/010-xdr6088-cgroup-bpf.patch" || fail "cgroup-bpf patch"
 grep -qx "CONFIG_CGROUP_BPF=y" target/linux/mediatek/filogic/config-6.12 || fail "CGROUP_BPF not in filogic config"
 
-# V8-Lzma craft: FIT kernel compression gzip -> lzma (XDR common recipe only)
-# NOTE: re-entry guard MUST be the XDR-unique marker. 'KERNEL := kernel-bin | lzma'
-# matches other devices' pre-existing lines and would silently skip the patch.
-XDR_LZMA_MARKER='fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-with-rootfs'
-if ! grep -qF "$XDR_LZMA_MARKER" target/linux/mediatek/image/filogic.mk; then
-    patch -p1 --forward < "$RECIPE_DIR/patches/target/011-xdr6088-lzma-compression.patch" || fail "lzma patch"
+# V4.1 image format: sysupgrade-tar (.bin) on the V3-lineage stock UBI layout
+# (V2-recipe 001/002 port; V1 booted on hardware with this layout).
+MK=target/linux/mediatek/image/filogic.mk
+TAR_MARKER='IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata'
+xdr_block() { sed -n '/define Device\/tplink_tl-xdr-common/,/^endef/p' "$MK"; }
+if ! xdr_block | grep -qF "$TAR_MARKER"; then
+    patch -p1 --forward < "$RECIPE_DIR/patches/target/011-xdr6088-stock-image-tar.patch" || fail "stock-image-tar patch"
 fi
-grep -qF "$XDR_LZMA_MARKER" target/linux/mediatek/image/filogic.mk \
-    || fail "lzma guard marker missing"
+xdr_block | grep -qF "$TAR_MARKER" || fail "tar image marker missing in xdr-common block"
+xdr_block | grep -qF 'KERNEL := kernel-bin | lzma | fit lzma' || fail "lzma FIT kernel line missing in xdr-common block"
+xdr_block | grep -qF 'external-with-rootfs' && fail "fitblk external rootfs still present in xdr-common"
+xdr_block | grep -qF 'sysupgrade.itb' && fail "sysupgrade.itb recipe still present in xdr-common"
+
+# 012 = platform.sh: xdr group -> nand_do_upgrade tar route (12-21 brick lesson:
+# upgrade routing MUST match the image format; canary = apply failure stops CI)
+PSH=target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+xdr_route() { awk '/tplink,tl-xdr6088/,/;;/' "$PSH"; }
+if ! xdr_route | grep -q 'nand_do_upgrade'; then
+    patch -p1 --forward < "$RECIPE_DIR/patches/target/012-xdr6088-nand-upgrade-route.patch" || fail "nand-upgrade-route patch"
+fi
+xdr_route | grep -q 'nand_do_upgrade' || fail "platform.sh xdr6088 nand route missing"
+xdr_route | grep -qF 'CI_KERNPART="kernel"' || fail "CI_KERNPART=kernel missing in xdr route"
+xdr_route | grep -qF 'CI_ROOTPART="rootfs"' || fail "CI_ROOTPART=rootfs missing in xdr route"
+
+# 013 = DTS: drop fitblk chosen/rootdisk + ubi 'fit' volume node (stock layout)
+DTSI=target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi
+if grep -q 'root=/dev/fit0' "$DTSI" || grep -q 'ubi-volume-fit' "$DTSI"; then
+    patch -p1 --forward < "$RECIPE_DIR/patches/target/013-xdr6088-stock-dts-layout.patch" || fail "stock-dts-layout patch"
+fi
+grep -q 'root=/dev/fit0' "$DTSI" && fail "fitblk bootargs still present in dtsi"
+grep -q 'rootdisk' "$DTSI" && fail "rootdisk property still present in dtsi"
+grep -q 'ubi-volume-fit' "$DTSI" && fail "fit volume node still present in dtsi"
+grep -q 'label = "ubi"' "$DTSI" || fail "ubi partition missing in dtsi"
 
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
 cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
