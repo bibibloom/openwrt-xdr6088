@@ -93,6 +93,17 @@ commit
 UCI
 EOF
 chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
+
+# WiFi auto-up enabled by default (2026-12-23 real-hw verified: closed
+# mt_wifi 7.6.7.3 on 6.12.118 brings up cleanly once wifi-dats ships the
+# MT7986 profile). The /etc/wifi-enabled gate stays as an emergency brake:
+# remove the flag to restore V4.2-style safe boot.
+cat > files/etc/uci-defaults/97-xdr6088-wifi-enabled <<'EOF'
+#!/bin/sh
+touch /etc/wifi-enabled
+EOF
+chmod 0755 files/etc/uci-defaults/97-xdr6088-wifi-enabled
+test -f files/etc/uci-defaults/97-xdr6088-wifi-enabled || fail "wifi-enabled uci-default"
 grep -F "set network.lan.ipaddr='\${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
     || fail "lan-ip uci-defaults missing CIDR /24 (netifd /32 regression)"
 
