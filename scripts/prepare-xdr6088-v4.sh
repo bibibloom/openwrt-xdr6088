@@ -78,16 +78,23 @@ mkdir -p files/etc/uci-defaults files/etc/sysctl.d files/etc/apk/keys \
          files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
 
 # LAN IP + timezone
+# NOTE: 25.12 config_generate writes lan ipaddr as a CIDR list entry
+# ('192.168.1.1/24'), there is NO separate netmask option. Setting a bare
+# ipaddr here overwrites the /24 prefix -> netifd applies /32 -> dnsmasq
+# DHCPv4 range falls outside the interface subnet -> no DHCP (V4.2 real-hw
+# bug, fixed live via ubus on 2026-12-23). Always write the CIDR form.
 cat > files/etc/uci-defaults/99-xdr6088-lan-ip <<EOF
 #!/bin/sh
 uci -q batch <<'UCI'
-set network.lan.ipaddr='${LAN_IP}'
+set network.lan.ipaddr='${LAN_IP}/24'
 set system.@system[0].timezone='CST-8'
 set system.@system[0].zonename='Asia/Shanghai'
 commit
 UCI
 EOF
 chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
+grep -F "set network.lan.ipaddr='\${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
+    || fail "lan-ip uci-defaults missing CIDR /24 (netifd /32 regression)"
 
 # Memory sysctl tuning only (zram stays at 1207 default: packages, inert)
 cat > files/etc/sysctl.d/10-xdr6088-mem.conf <<'EOF'
