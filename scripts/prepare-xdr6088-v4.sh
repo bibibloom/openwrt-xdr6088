@@ -362,6 +362,29 @@ CONFIG_PACKAGE_kmod-usb-printer=y
 CONFIG_PACKAGE_kmod-pptp=y
 CONFIG_PACKAGE_kmod-l2tp=y
 CONFIG_PACKAGE_kmod-pppol2tp=y
+# iptables/ip6tables/ebtables legacy kernel modules (borrowed from the
+# 7dr7299 recipe on the same upstream base).  25.12 folded ipt-iface /
+# ipt-ipmark / ipt-proto / ipt-ipv4options / ipt-compat-xtables into
+# kmod-ipt-extra, so only the aggregate is asserted here.
+CONFIG_PACKAGE_kmod-ipt-extra=y
+CONFIG_PACKAGE_kmod-ipt-nat-extra=y
+CONFIG_PACKAGE_kmod-ipt-filter=y
+CONFIG_PACKAGE_kmod-ipt-hashlimit=y
+CONFIG_PACKAGE_kmod-ipt-tee=y
+CONFIG_PACKAGE_kmod-ipt-u32=y
+CONFIG_PACKAGE_kmod-ipt-raw6=y
+CONFIG_PACKAGE_kmod-ipt-offload=y
+CONFIG_PACKAGE_kmod-ipt-iprange=y
+CONFIG_PACKAGE_kmod-ipt-conntrack-extra=y
+CONFIG_PACKAGE_kmod-ip6tables-extra=y
+CONFIG_PACKAGE_kmod-ebtables=y
+CONFIG_PACKAGE_kmod-ebtables-ipv4=y
+CONFIG_PACKAGE_kmod-ebtables-ipv6=y
+# NAS / share filesystems (from 7dr7299)
+CONFIG_PACKAGE_kmod-fs-ksmbd=y
+CONFIG_PACKAGE_kmod-fs-nfs-v3=y
+CONFIG_PACKAGE_kmod-fs-autofs4=y
+CONFIG_PACKAGE_kmod-fs-smbfs-common=y
 # UPnP baked: published feed iptables-nft references non-existent
 # kmod-iptables -> feed chain broken; build-time chain is self-consistent
 CONFIG_PACKAGE_miniupnpd-nftables=y
