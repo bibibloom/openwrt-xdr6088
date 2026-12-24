@@ -72,7 +72,7 @@ sh -n "$WIFI_HOTPLUG" || fail "hotplug detect syntax broken"
 # The guard makes fw4 downgrade flow_offloading_hw to software offloading
 # whenever a live HNAT instance is present, so the dangerous path can never
 # be armed.  HNAT keeps performing the actual hardware acceleration.
-FW4_UC=package/network/config/firewall4/patches/../root/usr/share/ucode/fw4.uc
+FW4_UC=package/network/config/firewall4/root/usr/share/ucode/fw4.uc
 FW4_DIR=package/network/config/firewall4
 if [ -d "$FW4_DIR/patches" ]; then
     if ! grep -rq 'MTK HNAT is active' "$FW4_DIR"/patches/*.patch 2>/dev/null; then
@@ -89,14 +89,52 @@ fi
 LUCI_ZONES=feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js
 if [ -f "$LUCI_ZONES" ]; then
     if ! grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES"; then
+        # Resolve the patch path BEFORE cd: RECIPE_DIR is relative to the
+        # buildroot, so it would break once we are inside the luci feed.
+        LUCI_PATCH=$(cd "$RECIPE_DIR" && pwd)/patches/target/016-xdr6088-luci-firewall-offload-hnat.patch
+        test -f "$LUCI_PATCH" || fail "016 luci patch missing: $LUCI_PATCH"
+        # The luci feed floats, so a context patch can stop matching after a
+        # feed update.  Fall back to an anchor-based rewrite that survives
+        # cosmetic changes, and only fail if the anchor is gone as well.
         ( cd feeds/luci/applications/luci-app-firewall && \
-          patch -p1 --forward < "$RECIPE_DIR/patches/target/016-xdr6088-luci-firewall-offload-hnat.patch" ) \
-            || fail "luci firewall offload HNAT patch"
+          patch -p1 --forward < "$LUCI_PATCH" ) \
+            || python3 - "$LUCI_ZONES" <<'PYEOF' || fail "luci firewall offload HNAT patch"
+import io, sys
+path = sys.argv[1]
+src = io.open(path, encoding="utf-8").read()
+old_load = """				const flow_offloading = uci.get('firewall', section_id, 'flow_offloading');
+				const flow_offloading_hw = uci.get('firewall', section_id, 'flow_offloading_hw');
+				return (flow_offloading === '1')
+					? (flow_offloading_hw === '1' ? '2' : '1')
+					: '0';"""
+new_load = """				const flow_offloading = uci.get('firewall', section_id, 'flow_offloading');
+				const fastpath = uci.get('turboacc', 'config', 'fastpath');
+				return (flow_offloading === '1')
+					? (fastpath === 'mediatek_hnat' ? '2' : '1')
+					: '0';"""
+old_write = """				uci.set('firewall', section_id, 'flow_offloading_hw', value === '2' ? '1' : null);"""
+new_write = """				uci.set('firewall', section_id, 'flow_offloading_hw', null);
+				uci.set('turboacc', 'config', 'fastpath', value === '2' ? 'mediatek_hnat' : 'disabled');
+				uci.commit('turboacc');
+				L.reload();"""
+old_label = """o.value('2', _("Hardware flow offloading"),"""
+new_label = """o.value('2', _("Hardware flow offloading (MediaTek HNAT)"),"""
+if "Hardware flow offloading (MediaTek HNAT)" in src:
+    sys.exit(0)
+for o, n in ((old_load, new_load), (old_write, new_write), (old_label, new_label)):
+    if o not in src:
+        sys.stderr.write("luci zones.js anchor missing: %r\n" % o[:60])
+        sys.exit(1)
+    src = src.replace(o, n, 1)
+io.open(path, "w", encoding="utf-8").write(src)
+PYEOF
     fi
     grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES" \
         || fail "luci firewall offload HNAT patch not applied"
     grep -q "flow_offloading_hw" "$LUCI_ZONES" \
         || fail "luci zones.js lost flow_offloading_hw reference"
+    grep -q "mediatek_hnat" "$LUCI_ZONES" \
+        || fail "luci zones.js missing turboacc mediatek_hnat fastpath"
 fi
 
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
