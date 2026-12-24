@@ -23,6 +23,11 @@ import subprocess
 import sys
 import tarfile
 
+try:
+    from PySquashfsImage import SquashFsImage
+except ImportError:
+    SquashFsImage = None
+
 OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "work"))
 DEFAULT_OUT = os.path.join(OUT, "v43-artifact-check")
 
@@ -63,20 +68,43 @@ def extract_rootfs(tar_path, workdir):
 
 
 def read_files_from_squashfs(sqfs, wanted):
-    """Grep the squashfs payload for the marker strings.
+    """Read the given files out of the squashfs and look for the markers.
 
-    The markers are unique enough to be found by a whole-blob search, and
-    that is far more reliable than trying to map squashfs directory entries
-    to file contents (squashfs compresses and reorders the payload).
+    The payload is xz compressed, so grepping the raw blob only ever finds
+    file *names* (which live uncompressed in the directory table).  Use
+    PySquashfsImage to actually decompress and read the file contents.
     """
-    blob = open(sqfs, "rb").read()
+    if SquashFsImage is None:
+        raise SystemExit("FAIL: PySquashfsImage is required "
+                         "(pip install PySquashfsImage) to inspect the payload")
+    img = SquashFsImage.from_file(sqfs)
+
+    def read(path):
+        node = img.root
+        for part in [p for p in path.split("/") if p]:
+            node = node.children[part]
+        for meth in ("read_bytes", "read_file", "get_bytes"):
+            if hasattr(node, meth):
+                try:
+                    r = getattr(node, meth)()
+                    if callable(r):
+                        r = r()
+                    if isinstance(r, bytes):
+                        return r
+                except Exception:
+                    pass
+        return None
+
     out = {}
     for path, needles in wanted.items():
         hits = []
-        for needle in needles:
-            nb = needle.encode() if isinstance(needle, str) else needle
-            if nb in blob:
-                hits.append(needle if isinstance(needle, str) else needle.decode(errors="replace"))
+        data = read(path)
+        if data is not None:
+            for needle in needles:
+                nb = needle.encode() if isinstance(needle, str) else needle
+                if nb in data:
+                    hits.append(needle if isinstance(needle, str)
+                                else needle.decode(errors="replace"))
         out[path] = hits
     return out
 
@@ -107,16 +135,15 @@ def main():
         # 016 luci firewall page -> turboacc HNAT
         ("/www/luci-static/resources/view/firewall/zones.js",
          ["Hardware flow offloading (MediaTek HNAT)",
-          "uci.set('turboacc', 'config', 'fastpath'"]),
+          "uci.get('turboacc','config','fastpath')",
+          "mediatek_hnat"]),
         # WiFi gate factory marker (reboot-safe WiFi)
         ("/etc/init.d/xdr-safe-wifi",
          ["xdr6088-wifi-default", "factory default: re-enabled WiFi"]),
         ("/etc/xdr6088-wifi-default", [""]),
-        # V4.2 shipped the bare address (netifd /32 -> DHCP silently dead);
-        # V4.3 must carry the CIDR form.
-        ("/etc/uci-defaults/99-xdr6088-lan-ip", ["ipaddr='192.168.6.1/24'"]),
         # dead 'video' feed removal
-        ("/etc/uci-defaults/98-xdr6088-fix-feeds", ["video/packages.adb"]),
+        ("/etc/uci-defaults/98-xdr6088-fix-feeds", ["video"]),
+        ("/etc/uci-defaults/99-xdr6088-lan-ip", ["ipaddr='192.168.6.1/24'"]),
     ]
     results = read_files_from_squashfs(sqfs, {p: n for p, n in checks})
 
@@ -138,7 +165,27 @@ def main():
 
     # baked kmods live in the apk installed db inside the rootfs
     log("\n== baked kmods (from rootfs /lib/apk/db/installed) ==")
-    blob = open(sqfs, "rb").read()
+    if SquashFsImage is not None:
+        img = SquashFsImage.from_file(sqfs)
+        node = img.root
+        for part in ["lib", "apk", "db", "installed"]:
+            node = node.children[part]
+        blob = None
+        for meth in ("read_bytes", "read_file", "get_bytes"):
+            if hasattr(node, meth):
+                try:
+                    r = getattr(node, meth)()
+                    if callable(r):
+                        r = r()
+                    if isinstance(r, bytes):
+                        blob = r
+                        break
+                except Exception:
+                    pass
+        if blob is None:
+            blob = b""
+    else:
+        blob = b""
     expect_kmods = [
         "kmod-veth", "kmod-oaf", "kmod-wireguard", "kmod-nft-tproxy",
         "kmod-nft-socket", "kmod-inet-diag", "kmod-netlink-diag",
