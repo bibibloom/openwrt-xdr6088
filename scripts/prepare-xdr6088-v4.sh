@@ -422,8 +422,9 @@ CONFIG_PACKAGE_luci-i18n-eqos-mtk-zh-cn=y
 # firewall default config already sets "option fullcone 1" (firewall fullconenat.patch)
 CONFIG_PACKAGE_kmod-nft-fullcone=y
 CONFIG_PACKAGE_kmod-zram=y
-# 'tc' is a variant package (tc-tiny default / tc-bpf) — plain symbol doesn't exist
-!CONFIG_PACKAGE_ip-tiny=y
+# 'tc' and 'ip' are variant packages.  ip-tiny is the default and stays
+# (ip-full is installed on demand with apk add, they are alternatives
+# managed, not conflicting), so nothing is forbidden here.
 CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-ifb=y
 # 'iptables' is a variant package (iptables-nft / iptables-zz-legacy)
