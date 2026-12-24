@@ -159,8 +159,9 @@ jobs:
             || { echo 'FAIL: luci firewall offload HNAT patch not applied'; exit 1; }
           echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format, wifi gate, hw-offload guard)"
 
-      - name: Cache downloads and ccache
-        uses: actions/cache@v4
+
+      - name: Restore cached downloads and ccache
+        uses: actions/cache/restore@v4
         with:
           path: |
             openwrt-25.12/dl
@@ -184,9 +185,21 @@ jobs:
             make -j"$(nproc)" V=s || { echo "BUILD-FAILED"; exit 1; }
           }
           echo "BUILD DONE $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+      - name: Save cached downloads and ccache
+
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            openwrt-25.12/dl
+            openwrt-25.12/ccache
+          key: xdr6088-v43-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+
 
       - name: Collect artifacts + sha256
         working-directory: openwrt-25.12
+        # Never let a collection hiccup discard a firmware that already
+        # built successfully.
+        continue-on-error: true
         run: |
           mkdir -p artifacts
           cp bin/targets/mediatek/filogic/*squashfs-sysupgrade.bin artifacts/ 2>/dev/null || true
@@ -196,7 +209,9 @@ jobs:
           # OAF layered apk artifacts (built =m, not installed)
           find bin/packages -name 'kmod-oaf*.apk' -o -name 'appfilter*.apk' \
             -o -name 'luci-app-appfilter*.apk' | xargs -r cp -t artifacts/
-          cp manifest.txt artifacts/manifest.txt
+          # Generate the manifest here: the verify step runs after this
+          # one, so it cannot be relied on to have produced it.
+          cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest artifacts/manifest.txt
           cp feeds-commits.txt artifacts/feeds-commits.txt
           cd artifacts && sha256sum * > sha256sums-v4.1.txt && cd ..
           ls -la artifacts/
