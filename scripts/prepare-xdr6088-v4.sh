@@ -64,6 +64,41 @@ grep -q '/etc/wifi-enabled' "$WIFI_HOTPLUG" || fail "wifi-enabled gate missing i
 grep -qF '[ "$need_up" = "1" ] && /sbin/wifi up' "$WIFI_HOTPLUG" && fail "unconditional wifi up still present"
 sh -n "$WIFI_HOTPLUG" || fail "hotplug detect syntax broken"
 
+# 015 = firewall4 HNAT guard. 2026-12-24 real-hw root cause: the generic
+# nftables hardware offload path (flow_offloading_hw -> flowtable with
+# "flags offload") and the MTK HNAT/PPE engine must not run at the same time.
+# On this box both drive the same hardware engine, which hard-locks the
+# kernel 1-2 min after a cold boot (no ping/SSH/HTTP/ARP at all).
+# The guard makes fw4 downgrade flow_offloading_hw to software offloading
+# whenever a live HNAT instance is present, so the dangerous path can never
+# be armed.  HNAT keeps performing the actual hardware acceleration.
+FW4_UC=package/network/config/firewall4/patches/../root/usr/share/ucode/fw4.uc
+FW4_DIR=package/network/config/firewall4
+if [ -d "$FW4_DIR/patches" ]; then
+    if ! grep -rq 'MTK HNAT is active' "$FW4_DIR"/patches/*.patch 2>/dev/null; then
+        cp "$RECIPE_DIR/patches/target/015-xdr6088-firewall4-hnat-guard.patch" \
+           "$FW4_DIR/patches/015-xdr6088-hnat-guard.patch" || fail "copy 015 fw4 guard"
+    fi
+    grep -rq 'MTK HNAT is active' "$FW4_DIR"/patches/*.patch \
+        || fail "fw4 HNAT guard patch not staged"
+fi
+
+# 016 = LuCI firewall page: the "Hardware flow offloading" option drives
+# turboacc's mediatek_hnat fastpath (the engine that really works here)
+# instead of the conflicting nftables flow_offloading_hw path.
+LUCI_ZONES=feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js
+if [ -f "$LUCI_ZONES" ]; then
+    if ! grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES"; then
+        ( cd feeds/luci/applications/luci-app-firewall && \
+          patch -p1 --forward < "$RECIPE_DIR/patches/target/016-xdr6088-luci-firewall-offload-hnat.patch" ) \
+            || fail "luci firewall offload HNAT patch"
+    fi
+    grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES" \
+        || fail "luci firewall offload HNAT patch not applied"
+    grep -q "flow_offloading_hw" "$LUCI_ZONES" \
+        || fail "luci zones.js lost flow_offloading_hw reference"
+fi
+
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
 cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
 n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch | wc -l)
@@ -98,14 +133,29 @@ chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
 # mt_wifi 7.6.7.3 on 6.12.118 brings up cleanly once wifi-dats ships the
 # MT7986 profile). The /etc/wifi-enabled gate stays as an emergency brake:
 # remove the flag to restore V4.2-style safe boot.
-cat > files/etc/uci-defaults/97-xdr6088-wifi-enabled <<'EOF'
-#!/bin/sh
-touch /etc/wifi-enabled
-EOF
-chmod 0755 files/etc/uci-defaults/97-xdr6088-wifi-enabled
-test -f files/etc/uci-defaults/97-xdr6088-wifi-enabled || fail "wifi-enabled uci-default"
+#
+# 2026-12-24 regression fix: a uci-defaults script runs ONCE and is then
+# deleted, so the flag it created vanished after the next reboot and the
+# safe-boot gate switched WiFi off again (both radios ended up
+# disabled=1 / retry_setup_failed). The factory marker file below is
+# permanent, and the xdr-safe-wifi init script re-creates /etc/wifi-enabled
+# on every boot while the marker is present. Removing the marker (or the
+# flag) still gives the emergency safe-boot behaviour.
+: > files/etc/xdr6088-wifi-default
+test -f files/etc/xdr6088-wifi-default || fail "xdr6088-wifi-default marker"
 grep -F "set network.lan.ipaddr='\${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
     || fail "lan-ip uci-defaults missing CIDR /24 (netifd /32 regression)"
+
+# Remove the dead 'video' feed line shipped in distfeeds.list. 2026-12-24
+# real-hw lesson: upstream ImmortalWrt 25.12(-SNAPSHOT) has NO video feed at
+# all (mirrors.pku.edu.cn 404), so every first-boot `apk update` errors with
+# "unexpected end of file" and LuCI shows a red package-manager banner.
+cat > files/etc/uci-defaults/98-xdr6088-fix-feeds <<'EOF'
+#!/bin/sh
+sed -i '/video\/packages.adb/d' /etc/apk/repositories.d/distfeeds.list
+EOF
+chmod 0755 files/etc/uci-defaults/98-xdr6088-fix-feeds
+test -f files/etc/uci-defaults/98-xdr6088-fix-feeds || fail "fix-feeds uci-default"
 
 # Memory sysctl tuning only (zram stays at 1207 default: packages, inert)
 cat > files/etc/sysctl.d/10-xdr6088-mem.conf <<'EOF'
@@ -167,17 +217,28 @@ cat > files/etc/init.d/xdr-safe-wifi <<'EOF'
 #!/bin/sh /etc/rc.common
 START=15
 boot() {
-  [ -f /etc/wifi-enabled ] && return 0
-  [ -f /etc/config/wireless ] || return 0
-  for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device.*/\1/p"); do
-    uci -q set "wireless.$r.disabled=1"
-  done
-  uci -q commit wireless
-  logger -t xdr-safe-wifi "radios disabled (no /etc/wifi-enabled); enable with: touch /etc/wifi-enabled && wifi up"
+	# Factory default is "WiFi on". The gate file /etc/wifi-enabled is the
+	# emergency brake: remove it to get the V4.2-style safe boot (radios
+	# forced off). /etc/xdr6088-wifi-default marks a factory image, so the
+	# flag is re-created on every boot instead of only on the first boot.
+	if [ -f /etc/xdr6088-wifi-default ] && [ ! -f /etc/wifi-enabled ]; then
+		touch /etc/wifi-enabled
+		logger -t xdr-safe-wifi "factory default: re-enabled WiFi (remove /etc/wifi-enabled for safe boot)"
+	fi
+
+	[ -f /etc/wifi-enabled ] && return 0
+	[ -f /etc/config/wireless ] || return 0
+	for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device.*/\1/p"); do
+		uci -q set "wireless.$r.disabled=1"
+	done
+	uci -q commit wireless
+	logger -t xdr-safe-wifi "radios disabled (no /etc/wifi-enabled); enable with: touch /etc/wifi-enabled && wifi up"
 }
 EOF
 chmod 0755 files/etc/init.d/xdr-safe-wifi
 sh -n files/etc/init.d/xdr-safe-wifi || fail "xdr-safe-wifi syntax"
+grep -q "xdr6088-wifi-default" files/etc/init.d/xdr-safe-wifi \
+    || fail "xdr-safe-wifi missing factory-default re-enable logic"
 ln -sfn ../init.d/xdr-safe-wifi files/etc/rc.d/S15xdr-safe-wifi
 test -L files/etc/rc.d/S15xdr-safe-wifi || fail "xdr-safe-wifi rc.d symlink"
 
@@ -215,6 +276,58 @@ CONFIG_PACKAGE_kmod-conninfra=y
 CONFIG_PACKAGE_wifi-dats=y
 CONFIG_first_card=y
 CONFIG_first_card_name="MT7986"
+# honk needs veth but no 25.12 feed ships kmods -> bake (2026-12-24 real-hw)
+CONFIG_PACKAGE_kmod-veth=y
+# oaf appfilter kmod: same "no kmods in feeds" rule -> bake; appfilter and
+# luci-app-appfilter stay =m (runtime-installable from official feeds)
+CONFIG_PACKAGE_kmod-oaf=y
+# common kmods baked (no kmods in any 25.12 feed; names validated against
+# build-tree package/kernel/linux/modules/*.mk)
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-ipt-tproxy=y
+CONFIG_PACKAGE_kmod-ipsec=y
+CONFIG_PACKAGE_kmod-ipsec4=y
+CONFIG_PACKAGE_kmod-ipsec6=y
+CONFIG_PACKAGE_kmod-sit=y
+CONFIG_PACKAGE_kmod-ip6-tunnel=y
+CONFIG_PACKAGE_kmod-gre=y
+CONFIG_PACKAGE_kmod-gre6=y
+CONFIG_PACKAGE_kmod-usb-net=y
+CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
+CONFIG_PACKAGE_kmod-usb-net-cdc-mbim=y
+CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y
+CONFIG_PACKAGE_kmod-usb-net-rndis=y
+CONFIG_PACKAGE_kmod-usb-net-rtl8152=y
+CONFIG_PACKAGE_kmod-usb-serial=y
+CONFIG_PACKAGE_kmod-usb-serial-option=y
+CONFIG_PACKAGE_kmod-usb-serial-qualcomm=y
+CONFIG_PACKAGE_kmod-usb-serial-wwan=y
+CONFIG_PACKAGE_kmod-bonding=y
+CONFIG_PACKAGE_kmod-inet-diag=y
+# nikki/mihomo dep closure (inet-diag -> netlink-diag, plus nft-socket)
+CONFIG_PACKAGE_kmod-netlink-diag=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+# common kmods round 2 (2026-12-24 research)
+CONFIG_PACKAGE_kmod-fuse=y
+CONFIG_PACKAGE_kmod-fs-f2fs=y
+CONFIG_PACKAGE_kmod-fs-hfsplus=y
+CONFIG_PACKAGE_kmod-fs-cifs=y
+CONFIG_PACKAGE_kmod-fs-nfs-common=y
+CONFIG_PACKAGE_kmod-fs-nfs=y
+CONFIG_PACKAGE_kmod-usb-net-asix=y
+CONFIG_PACKAGE_kmod-usb-serial-ch341=y
+CONFIG_PACKAGE_kmod-usb-serial-cp210x=y
+CONFIG_PACKAGE_kmod-usb-serial-ftdi=y
+CONFIG_PACKAGE_kmod-usb-serial-pl2303=y
+CONFIG_PACKAGE_kmod-usb-printer=y
+CONFIG_PACKAGE_kmod-pptp=y
+CONFIG_PACKAGE_kmod-l2tp=y
+CONFIG_PACKAGE_kmod-pppol2tp=y
+# UPnP baked: published feed iptables-nft references non-existent
+# kmod-iptables -> feed chain broken; build-time chain is self-consistent
+CONFIG_PACKAGE_miniupnpd-nftables=y
+CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
 CONFIG_PACKAGE_kmod-warp=y
 # warp v2 chain (run6 fix): WARP_VERSION has no filogic default in 25.12 -> was 1
@@ -266,7 +379,7 @@ CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-mod-admin-full=y
-CONFIG_PACKAGE_kmod-oaf=m
+# kmod-oaf asserted =y above; userspace appfilter parts stay =m (runtime feed)
 CONFIG_PACKAGE_appfilter=m
 CONFIG_PACKAGE_luci-app-appfilter=m
 CONFIG_KERNEL_CGROUPS=y

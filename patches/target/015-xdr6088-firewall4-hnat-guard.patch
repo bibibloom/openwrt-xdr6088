@@ -1,0 +1,42 @@
+From: xdr6088 <xdr6088@local>
+Subject: [PATCH] firewall4: xdr6088 - do not enable nftables hw offload while MTK HNAT is active
+
+On the TP-Link XDR6088 (MT7986) the closed-source mt_wifi stack registers
+the MTK PPE/HNAT engine, and turboacc enables it through
+/sys/kernel/debug/hnat/hook_toggle.  fw4's generic "flags offload" flowtable
+drives the very same hardware engine, so having both active at once leaves
+the PPE flow entries inconsistent and hard-locks the kernel roughly one to
+two minutes after a cold boot (no ping, no SSH, no ARP).
+
+Detect a live HNAT instance and refuse the nftables hardware offload path;
+fw4 then falls back to software offloading while HNAT keeps performing the
+actual hardware acceleration.  Also makes the "Hardware flow offloading"
+option in LuCI a no-op on this platform instead of a boot hazard.
+
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -527,12 +527,24 @@
+ 	},
+ 
+ 	resolve_hw_offload_devices: function() {
+ 		if (!this.default_option("flow_offloading_hw"))
+ 			return null;
+ 
++		/* XDR6088 (mt7986): MediaTek HNAT (turboacc) already owns the PPE
++		 * hardware engine. Adding an nftables flowtable with "flags offload"
++		 * on top of it makes the kernel hang ~1-2 min after cold boot.
++		 * Downgrade to software offloading; HNAT keeps doing the actual
++		 * hardware acceleration. */
++		if (fs.access("/sys/kernel/debug/hnat")) {
++			warn("MTK HNAT is active; ignoring flow_offloading_hw (nftables hw offload conflicts with HNAT)");
++			this.state.defaults.flow_offloading_hw = false;
++
++			return null;
++		}
++
+ 		let devstatus = null;
+ 		let devices = null;
+ 		let bus = ubus.connect();
+ 
+ 		if (bus) {
+ 			devstatus = bus.call("network.device", "status") || {};

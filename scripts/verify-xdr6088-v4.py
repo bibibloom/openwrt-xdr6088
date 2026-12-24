@@ -39,9 +39,31 @@ REQUIRED = [
     # SQM dependency closure (app itself must be absent)
     "tc-tiny", "ip-full", "kmod-sched-cake", "kmod-ifb",
     "iptables-nft", "kmod-ipt-ipopt",
-    # honk dependency closure (app itself must be absent)
+    # honk dependency closure (app itself must be absent); kmod-veth is the
+    # only kmod not shipped by any 25.12 feed -> must be baked (2026-12-24)
+    # kmod-oaf: same "no kmods in 25.12 feeds" rule -> baked for appfilter
+    "kmod-veth", "kmod-oaf",
     "kmod-nfnetlink-queue", "kmod-nft-queue", "kmod-sched-bpf", "kmod-tun",
     "curl", "ca-bundle",
+    # common kmods baked because no 25.12 feed ships kmods at all
+    # (names validated against build-tree modules/*.mk, 2026-12-24)
+    "kmod-wireguard", "kmod-nft-tproxy", "kmod-ipt-tproxy",
+    "kmod-ipsec", "kmod-ipsec4", "kmod-ipsec6",
+    "kmod-sit", "kmod-ip6-tunnel", "kmod-gre", "kmod-gre6",
+    "kmod-usb-net", "kmod-usb-net-cdc-ether", "kmod-usb-net-cdc-mbim",
+    "kmod-usb-net-qmi-wwan", "kmod-usb-net-rndis", "kmod-usb-net-rtl8152",
+    "kmod-usb-serial", "kmod-usb-serial-option", "kmod-usb-serial-qualcomm",
+    "kmod-usb-serial-wwan", "kmod-bonding", "kmod-inet-diag",
+    # nikki/mihomo dep closure (2026-12-24 real-hw)
+    "kmod-netlink-diag", "kmod-nft-socket",
+    # common kmods round 2 (2026-12-24 research, names validated in tree)
+    "kmod-fuse", "kmod-fs-f2fs", "kmod-fs-hfsplus", "kmod-fs-cifs",
+    "kmod-fs-nfs-common", "kmod-fs-nfs", "kmod-usb-net-asix",
+    "kmod-usb-serial-ch341", "kmod-usb-serial-cp210x", "kmod-usb-serial-ftdi",
+    "kmod-usb-serial-pl2303", "kmod-usb-printer", "kmod-pptp", "kmod-l2tp",
+    "kmod-pppol2tp",
+    # UPnP baked (feed iptables-nft references non-existent kmod-iptables)
+    "miniupnpd-nftables", "luci-app-upnp",
     # LuCI base
     "luci", "luci-compat", "luci-mod-admin-full",
 ]
@@ -49,7 +71,9 @@ REQUIRED = [
 FORBIDDEN = [
     "sqm-scripts", "luci-app-sqm",
     "honk", "luci-app-honk",
-    "kmod-oaf", "appfilter", "luci-app-appfilter",
+    # kmod-oaf moved to REQUIRED (baked kmod, no kmods in 25.12 feeds);
+    # the userspace appfilter parts stay forbidden-in-image, install at runtime
+    "appfilter", "luci-app-appfilter",
 ]
 
 ARTIFACT_PATTERNS = [
@@ -140,6 +164,45 @@ def check_wifi_hotplug(path: Path) -> list:
     return errs
 
 
+def check_fw4_hnat_guard(path: Path) -> list:
+    # 2026-12-24 real-hw root cause: the generic nftables hardware offload
+    # path (flow_offloading_hw -> flowtable with "flags offload") and the
+    # MediaTek HNAT/PPE engine drive the same hardware engine on MT7986.
+    # Running both hard-locks the kernel 1-2 min after a cold boot.
+    # fw4 must therefore refuse the nftables hw path while HNAT is present.
+    errs = []
+    try:
+        sh = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return [f"fw4 guard: cannot read {path}: {e}"]
+    if "MTK HNAT is active" not in sh:
+        errs.append("fw4 guard: HNAT conflict guard marker missing")
+    if '/sys/kernel/debug/hnat' not in sh:
+        errs.append("fw4 guard: HNAT presence check missing")
+    if "this.state.defaults.flow_offloading_hw = false" not in sh:
+        errs.append("fw4 guard: flow_offloading_hw downgrade missing")
+    return errs
+
+
+def check_luci_offload_hnat(path: Path) -> list:
+    # The LuCI "Hardware flow offloading" option must drive turboacc's
+    # mediatek_hnat fastpath instead of arming the conflicting
+    # flow_offloading_hw path.
+    errs = []
+    try:
+        sh = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return [f"luci offload: cannot read {path}: {e}"]
+    if "Hardware flow offloading (MediaTek HNAT)" not in sh:
+        errs.append("luci offload: HNAT-aware label missing")
+    if "mediatek_hnat" not in sh:
+        errs.append("luci offload: turboacc mediatek_hnat fastpath not referenced")
+    if "uci.set('firewall', section_id, 'flow_offloading_hw', null)" not in sh \
+            and "uci.set('firewall', section_id, 'flow_offloading_hw', null)" not in sh:
+        errs.append("luci offload: flow_offloading_hw is still written")
+    return errs
+
+
 def check_sysupgrade_bin(path: Path) -> list:
     errs = []
     try:
@@ -174,6 +237,8 @@ def main() -> int:
     ap.add_argument("--platform-sh", default=None)
     ap.add_argument("--xdr-dtsi", default=None)
     ap.add_argument("--wifi-hotplug", default=None)
+    ap.add_argument("--fw4-uc", default=None)
+    ap.add_argument("--luci-zones", default=None)
     ap.add_argument("--sysupgrade-bin", default=None)
     ap.add_argument("--artifacts-dir", default=None)
     args = ap.parse_args()
@@ -203,6 +268,10 @@ def main() -> int:
         errs += check_dtsi(Path(args.xdr_dtsi))
     if args.wifi_hotplug:
         errs += check_wifi_hotplug(Path(args.wifi_hotplug))
+    if args.fw4_uc:
+        errs += check_fw4_hnat_guard(Path(args.fw4_uc))
+    if args.luci_zones:
+        errs += check_luci_offload_hnat(Path(args.luci_zones))
     if args.sysupgrade_bin:
         errs += check_sysupgrade_bin(Path(args.sysupgrade_bin))
 
