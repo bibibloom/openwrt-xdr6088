@@ -149,6 +149,35 @@ def check_platform_sh(path: Path) -> list:
     fit_start = sh.rfind("case", 0, fit_end) if fit_end > 0 else -1
     if fit_start >= 0 and "tplink,tl-xdr6088" in sh[fit_start:fit_end]:
         errs.append("platform.sh: xdr6088 still listed in the fit_do_upgrade case")
+
+    # platform_check_image must check the tar magic for xdr6088, not the FIT
+    # magic: the image we ship is a sysupgrade-tar, and fit_check_image()
+    # rejects it with "Invalid image type" before nand_do_upgrade runs.
+    chk = sh.find("platform_check_image()")
+    if chk < 0:
+        errs.append("platform.sh: platform_check_image() not found")
+        return errs
+    chk_body = sh[chk:chk + 8000]
+    # the xdr entry must sit in the tar-magic branch, right after the
+    # creatlentem,clt-r30b1 entry that starts it
+    tar_anchor = chk_body.find("creatlentem,clt-r30b1|")
+    if tar_anchor < 0:
+        errs.append("platform.sh: tar-magic branch not found in platform_check_image")
+    else:
+        window = chk_body[tar_anchor:tar_anchor + 400]
+        if "tplink,tl-xdr6088" not in window:
+            errs.append("platform.sh: xdr6088 missing from the tar-magic branch "
+                        "of platform_check_image (a tar image would be rejected "
+                        "as 'Invalid image type')")
+    # and it must NOT be in the fit_check_image list any more
+    fit_chk = chk_body.find("fit_check_image")
+    if fit_chk > 0:
+        before = chk_body[:fit_chk]
+        # look at the case-entry list that precedes this fit_check_image
+        tail = before[max(0, len(before) - 4000):]
+        if "tplink,tl-xdr6088" in tail:
+            errs.append("platform.sh: xdr6088 still listed in the "
+                        "fit_check_image branch of platform_check_image")
     return errs
 
 
