@@ -1,4 +1,4 @@
-name: Build TP-Link XDR6088 V4.1 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
+name: Build TP-Link XDR6088 V4.3 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       release_tag:
         description: 'Release 标签（仅在 publish_release 为 true 时使用）'
         required: false
-        default: 'v4.1-19216861'
+        default: 'v4.3-19216861'
       publish_release:
         description: '是否同时发布公开 Release'
         required: false
@@ -19,6 +19,12 @@ on:
 
 permissions:
   contents: write
+
+# Never run two builds at once: on a private repo that would double the
+# minutes burned for a single result.  A queued run waits for the previous one.
+concurrency:
+  group: xdr6088-build
+  cancel-in-progress: false
 
 env:
   BASE_REPO: https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git
