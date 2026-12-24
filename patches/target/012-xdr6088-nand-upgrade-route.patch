@@ -1,6 +1,19 @@
+From: xdr6088 <xdr6088@local>
+Subject: [PATCH] filogic: route the xdr6088 upgrade to the stock nand layout
+
+The XDR6088 ships a stock NAND layout: a UBI partition with 'kernel' and 'rootfs'
+volumes.  The 25.12 base tree moved tplink,tl-xdr6088 into the fitblk branch, which
+writes a 'fit' volume and expects an itb image, so a tar sysupgrade is refused with
+'Invalid image type' during the check stage.
+
+Move tplink,tl-xdr4288/6086/6088/xtr8488 to the nand branch in platform_do_upgrade
+and, just as importantly, move tplink,tl-xdr6088 out of the fit_check_image list in
+platform_check_image so the tar magic is checked instead.  Without the second
+change the image is rejected before nand_do_upgrade is ever reached.
+
 --- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
-@@ -165,10 +165,6 @@
+@@ -166,10 +166,6 @@
  	tplink,tl-7dr7230-v1|\
  	tplink,tl-7dr7230-v2|\
  	tplink,tl-7dr7250-v1|\
@@ -12,20 +25,36 @@
  	viettel,nr3053|\
  	wavlink,wl-wnt100x3-ubootmod|\
 @@ -180,6 +176,17 @@
+ 	zyxel,ex5601-t0-ubootmod|\
  	zyxel,wx5600-t0-ubootmod)
  		fit_do_upgrade "$1"
- 		;;
++		;;
 +	tplink,tl-xdr4288|\
 +	tplink,tl-xdr6086|\
 +	tplink,tl-xdr6088|\
 +	tplink,tl-xtr8488)
 +		# V3-lineage stock layout: tar kernel/root -> UBI volumes
-+		# kernel/rootfs (nand_do_upgrade), NOT the fitblk 'fit' volume.
++		# (kernel/rootfs), NOT the fitblk 'fit' volume.
 +		CI_UBIPART="ubi"
 +		CI_KERNPART="kernel"
 +		CI_ROOTPART="rootfs"
 +		nand_do_upgrade "$1"
-+		;;
+ 		;;
  	acer,predator-w6|\
  	acer,predator-w6d|\
- 	acer,vero-w6m|\
+@@ -424,7 +431,6 @@
+ 	tplink,tl-7dr7250-v1|\
+ 	tplink,tl-xdr4288|\
+ 	tplink,tl-xdr6086|\
+-	tplink,tl-xdr6088|\
+ 	tplink,tl-xtr8488|\
+ 	viettel,32x6|\
+ 	viettel,nr3053|\
+@@ -438,6 +444,7 @@
+ 		return $?
+ 		;;
+ 	creatlentem,clt-r30b1|\
++	tplink,tl-xdr6088|\
+ 	creatlentem,clt-r30b1-112m|\
+ 	hiveton,h5000m|\
+ 	nradio,c8-668gl|\
