@@ -35,16 +35,15 @@ REQUIRED = [
     # fullconenat (25.12: kernel nft fullcone; firewall option fullcone 1)
     "kmod-nft-fullcone",
     # zram 1207 default (inert)
-    "kmod-zram", "zram-swap",
+    "kmod-zram",
     # SQM dependency closure (app itself must be absent)
-    "tc-tiny", "ip-full", "kmod-sched-cake", "kmod-ifb",
-    "iptables-nft", "kmod-ipt-ipopt",
+    "kmod-sched-cake", "kmod-ifb",
+    "kmod-ipt-ipopt",
     # honk dependency closure (app itself must be absent); kmod-veth is the
     # only kmod not shipped by any 25.12 feed -> must be baked (2026-12-24)
     # kmod-oaf: same "no kmods in 25.12 feeds" rule -> baked for appfilter
     "kmod-veth", "kmod-oaf",
     "kmod-nfnetlink-queue", "kmod-nft-queue", "kmod-sched-bpf", "kmod-tun",
-    "curl", "ca-bundle",
     # common kmods baked because no 25.12 feed ships kmods at all
     # (names validated against build-tree modules/*.mk, 2026-12-24)
     "kmod-wireguard", "kmod-nft-tproxy", "kmod-ipt-tproxy",
@@ -56,6 +55,8 @@ REQUIRED = [
     "kmod-usb-serial-wwan", "kmod-bonding", "kmod-inet-diag",
     # nikki/mihomo dep closure (2026-12-24 real-hw)
     "kmod-netlink-diag", "kmod-nft-socket",
+    # the closed mt_wifi stack and the HNAT engine it depends on
+    "kmod-mt_wifi", "kmod-mediatek_hnat",
     # common kmods round 2 (2026-12-24 research, names validated in tree)
     "kmod-fuse", "kmod-fs-f2fs", "kmod-fs-hfsplus", "kmod-fs-cifs",
     "kmod-fs-nfs-common", "kmod-fs-nfs", "kmod-usb-net-asix",
@@ -71,10 +72,14 @@ REQUIRED = [
     "kmod-ebtables", "kmod-ebtables-ipv4", "kmod-ebtables-ipv6",
     # NAS / share filesystems (from 7dr7299)
     "kmod-fs-ksmbd", "kmod-fs-nfs-v3", "kmod-fs-autofs4", "kmod-fs-smbfs-common",
-    # UPnP baked (feed iptables-nft references non-existent kmod-iptables)
-    "miniupnpd-nftables", "luci-app-upnp",
     # LuCI base
     "luci", "luci-compat", "luci-mod-admin-full",
+    "luci-i18n-base-zh-cn",
+    # base-tree userspace that no public feed ships (2026-12-24)
+    "wifi-dats", "mtwifi-cfg-ucode", "luci-app-mtwifi-cfg",
+    "luci-i18n-mtwifi-cfg-zh-cn", "luci-app-turboacc-mtk",
+    "luci-i18n-turboacc-mtk-zh-cn", "luci-app-eqos-mtk",
+    "luci-i18n-eqos-mtk-zh-cn",
 ]
 
 FORBIDDEN = [
