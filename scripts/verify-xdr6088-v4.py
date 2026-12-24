@@ -62,6 +62,15 @@ REQUIRED = [
     "kmod-usb-serial-ch341", "kmod-usb-serial-cp210x", "kmod-usb-serial-ftdi",
     "kmod-usb-serial-pl2303", "kmod-usb-printer", "kmod-pptp", "kmod-l2tp",
     "kmod-pppol2tp",
+    # iptables / ip6tables / ebtables legacy kernel modules, borrowed from
+    # the 7dr7299 recipe on the same upstream base (2026-12-24).
+    "kmod-ipt-extra", "kmod-ipt-nat-extra", "kmod-ipt-filter",
+    "kmod-ipt-hashlimit", "kmod-ipt-tee", "kmod-ipt-u32", "kmod-ipt-raw6",
+    "kmod-ipt-offload", "kmod-ipt-iprange", "kmod-ipt-conntrack-extra",
+    "kmod-ip6tables-extra",
+    "kmod-ebtables", "kmod-ebtables-ipv4", "kmod-ebtables-ipv6",
+    # NAS / share filesystems (from 7dr7299)
+    "kmod-fs-ksmbd", "kmod-fs-nfs-v3", "kmod-fs-autofs4", "kmod-fs-smbfs-common",
     # UPnP baked (feed iptables-nft references non-existent kmod-iptables)
     "miniupnpd-nftables", "luci-app-upnp",
     # LuCI base
