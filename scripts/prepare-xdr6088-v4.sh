@@ -387,8 +387,6 @@ CONFIG_PACKAGE_kmod-fs-autofs4=y
 CONFIG_PACKAGE_kmod-fs-smbfs-common=y
 # UPnP baked: published feed iptables-nft references non-existent
 # kmod-iptables -> feed chain broken; build-time chain is self-consistent
-CONFIG_PACKAGE_miniupnpd-nftables=y
-CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
 CONFIG_PACKAGE_kmod-warp=y
 # warp v2 chain (run6 fix): WARP_VERSION has no filogic default in 25.12 -> was 1
@@ -415,31 +413,29 @@ CONFIG_WED_HW_RRO_SUPPORT=y
 CONFIG_PACKAGE_mtwifi-cfg-ucode=y
 !CONFIG_PACKAGE_mtwifi-cfg=y
 CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
+CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y
 CONFIG_PACKAGE_luci-app-turboacc-mtk=y
+CONFIG_PACKAGE_luci-i18n-turboacc-mtk-zh-cn=y
 CONFIG_PACKAGE_luci-app-eqos-mtk=y
+CONFIG_PACKAGE_luci-i18n-eqos-mtk-zh-cn=y
 # fullconenat in 25.12 = kernel module kmod-nft-fullcone (no userspace pkg); 
 # firewall default config already sets "option fullcone 1" (firewall fullconenat.patch)
 CONFIG_PACKAGE_kmod-nft-fullcone=y
 CONFIG_PACKAGE_kmod-zram=y
-CONFIG_PACKAGE_zram-swap=y
 # 'tc' is a variant package (tc-tiny default / tc-bpf) — plain symbol doesn't exist
-CONFIG_PACKAGE_tc-tiny=y
-CONFIG_PACKAGE_ip-full=y
 !CONFIG_PACKAGE_ip-tiny=y
 CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-ifb=y
 # 'iptables' is a variant package (iptables-nft / iptables-zz-legacy)
-CONFIG_PACKAGE_iptables-nft=y
 CONFIG_PACKAGE_kmod-ipt-ipopt=y
 CONFIG_PACKAGE_kmod-nfnetlink-queue=y
 CONFIG_PACKAGE_kmod-nft-queue=y
 CONFIG_PACKAGE_kmod-sched-bpf=y
 CONFIG_PACKAGE_kmod-tun=y
-CONFIG_PACKAGE_curl=y
-CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-mod-admin-full=y
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
 # kmod-oaf asserted =y above; userspace appfilter parts stay =m (runtime feed)
 CONFIG_PACKAGE_appfilter=m
 CONFIG_PACKAGE_luci-app-appfilter=m
