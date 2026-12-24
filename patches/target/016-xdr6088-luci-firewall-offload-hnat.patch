@@ -2,12 +2,12 @@ From: xdr6088 <xdr6088@local>
 Subject: [PATCH] luci-app-firewall: xdr6088 - drive MediaTek HNAT from the offloading option
 
 On the XDR6088 (MT7986) the generic nftables hardware offload path
-(flow_offloading_hw) and the MediaTek HNAT/PPE engine must not run at the
-same time: doing so hard-locks the kernel one to two minutes after a cold
-boot (no ping, no SSH, no ARP).  The firewall4 guard patch already
-downgrades flow_offloading_hw to software offloading, but the LuCI page
-would still show a misleading "Hardware flow offloading" state that does
-nothing on this platform.
+(flow_offloading_hw -> flowtable with "flags offload") and the MediaTek
+HNAT/PPE engine must not run at the same time: doing so hard-locks the
+kernel one to two minutes after a cold boot (no ping, no SSH, no HTTP,
+no ARP).  The firewall4 guard patch already downgrades flow_offloading_hw
+to software offloading, but the LuCI page would still show a misleading
+"Hardware flow offloading" state that does nothing on this platform.
 
 Make the option drive the engine that actually performs the hardware
 acceleration here instead:
