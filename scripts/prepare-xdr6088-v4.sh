@@ -52,16 +52,19 @@ grep -q 'rootdisk' "$DTSI" && fail "rootdisk property still present in dtsi"
 grep -q 'ubi-volume-fit' "$DTSI" && fail "fit volume node still present in dtsi"
 grep -q 'label = "ubi"' "$DTSI" || fail "ubi partition missing in dtsi"
 
-# 014 = wifi safe boot (V4.1 real-hw lesson 2026-12-23: boot -> DHCP OK ->
-# hotplug 10-mtwifi-detect auto-runs `wifi up` -> closed driver hard-freezes
-# the whole kernel; ICMP/SSH/HTTP all dead, only DHCP had worked).
-# Gate auto-up + generated radios behind /etc/wifi-enabled flag file.
+# 014 = wifi default-on with emergency brake (V4.4 real-hw lesson 2026-12-24).
+# V4.3 shipped /etc/wifi-enabled only via an S15 init script, but S10boot's
+# kmodloader fires the ra0 hotplug BEFORE S15 -> hotplug took the "no flag"
+# branch and committed disabled=1 into /etc/config/wireless, so WiFi never
+# came up and stayed disabled across reboots.  V4.4 ships /etc/wifi-enabled
+# in the rootfs and clears stale disabled=1 in the hotplug when enabled.
 WIFI_HOTPLUG=package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect
-if ! grep -q '/etc/wifi-enabled' "$WIFI_HOTPLUG"; then
+if ! grep -Fq 'uci -q delete "wireless.$r.disabled"' "$WIFI_HOTPLUG"; then
     patch -p1 --forward < "$RECIPE_DIR/patches/target/014-xdr6088-wifi-safe-boot.patch" || fail "wifi-safe-boot patch"
 fi
 grep -q '/etc/wifi-enabled' "$WIFI_HOTPLUG" || fail "wifi-enabled gate missing in hotplug detect"
-grep -qF '[ "$need_up" = "1" ] && /sbin/wifi up' "$WIFI_HOTPLUG" && fail "unconditional wifi up still present"
+grep -Fq 'uci -q delete "wireless.$r.disabled"' "$WIFI_HOTPLUG" || fail "wifi hotplug missing active enable path"
+grep -Fq 'uci -q set "wireless.$r.disabled=1"' "$WIFI_HOTPLUG" || fail "wifi hotplug missing emergency brake"
 sh -n "$WIFI_HOTPLUG" || fail "hotplug detect syntax broken"
 
 # 015 = firewall4 HNAT guard. 2026-12-24 real-hw root cause: the generic
@@ -83,59 +86,11 @@ if [ -d "$FW4_DIR/patches" ]; then
         || fail "fw4 HNAT guard patch not staged"
 fi
 
-# 016 = LuCI firewall page: the "Hardware flow offloading" option drives
-# turboacc's mediatek_hnat fastpath (the engine that really works here)
-# instead of the conflicting nftables flow_offloading_hw path.
-LUCI_ZONES=feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js
-if [ -f "$LUCI_ZONES" ]; then
-    if ! grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES"; then
-        # Resolve the patch path BEFORE cd: RECIPE_DIR is relative to the
-        # buildroot, so it would break once we are inside the luci feed.
-        LUCI_PATCH=$(cd "$RECIPE_DIR" && pwd)/patches/target/016-xdr6088-luci-firewall-offload-hnat.patch
-        test -f "$LUCI_PATCH" || fail "016 luci patch missing: $LUCI_PATCH"
-        # The luci feed floats, so a context patch can stop matching after a
-        # feed update.  Fall back to an anchor-based rewrite that survives
-        # cosmetic changes, and only fail if the anchor is gone as well.
-        ( cd feeds/luci/applications/luci-app-firewall && \
-          patch -p1 --forward < "$LUCI_PATCH" ) \
-            || python3 - "$LUCI_ZONES" <<'PYEOF' || fail "luci firewall offload HNAT patch"
-import io, sys
-path = sys.argv[1]
-src = io.open(path, encoding="utf-8").read()
-old_load = """				const flow_offloading = uci.get('firewall', section_id, 'flow_offloading');
-				const flow_offloading_hw = uci.get('firewall', section_id, 'flow_offloading_hw');
-				return (flow_offloading === '1')
-					? (flow_offloading_hw === '1' ? '2' : '1')
-					: '0';"""
-new_load = """				const flow_offloading = uci.get('firewall', section_id, 'flow_offloading');
-				const fastpath = uci.get('turboacc', 'config', 'fastpath');
-				return (flow_offloading === '1')
-					? (fastpath === 'mediatek_hnat' ? '2' : '1')
-					: '0';"""
-old_write = """				uci.set('firewall', section_id, 'flow_offloading_hw', value === '2' ? '1' : null);"""
-new_write = """				uci.set('firewall', section_id, 'flow_offloading_hw', null);
-				uci.set('turboacc', 'config', 'fastpath', value === '2' ? 'mediatek_hnat' : 'disabled');
-				uci.commit('turboacc');
-				L.reload();"""
-old_label = """o.value('2', _("Hardware flow offloading"),"""
-new_label = """o.value('2', _("Hardware flow offloading (MediaTek HNAT)"),"""
-if "Hardware flow offloading (MediaTek HNAT)" in src:
-    sys.exit(0)
-for o, n in ((old_load, new_load), (old_write, new_write), (old_label, new_label)):
-    if o not in src:
-        sys.stderr.write("luci zones.js anchor missing: %r\n" % o[:60])
-        sys.exit(1)
-    src = src.replace(o, n, 1)
-io.open(path, "w", encoding="utf-8").write(src)
-PYEOF
-    fi
-    grep -q 'Hardware flow offloading (MediaTek HNAT)' "$LUCI_ZONES" \
-        || fail "luci firewall offload HNAT patch not applied"
-    grep -q "flow_offloading_hw" "$LUCI_ZONES" \
-        || fail "luci zones.js lost flow_offloading_hw reference"
-    grep -q "mediatek_hnat" "$LUCI_ZONES" \
-        || fail "luci zones.js missing turboacc mediatek_hnat fastpath"
-fi
+# 016 (V4.3 LuCI offload->HNAT linkage patch) REMOVED in V4.4:
+# its o.write called uci.commit('turboacc') and L.reload(), neither of which
+# exists in this LuCI 25.12 build -> TypeError aborted Map.save(), so no Apply
+# modal appeared and the setting never persisted.  Stock zones.js is restored;
+# 015 fw4 guard alone prevents the nftables flags-offload / HNAT freeze.
 
 echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
 cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
@@ -167,19 +122,16 @@ UCI
 EOF
 chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
 
-# WiFi auto-up enabled by default (2026-12-23 real-hw verified: closed
-# mt_wifi 7.6.7.3 on 6.12.118 brings up cleanly once wifi-dats ships the
-# MT7986 profile). The /etc/wifi-enabled gate stays as an emergency brake:
-# remove the flag to restore V4.2-style safe boot.
-#
-# 2026-12-24 regression fix: a uci-defaults script runs ONCE and is then
-# deleted, so the flag it created vanished after the next reboot and the
-# safe-boot gate switched WiFi off again (both radios ended up
-# disabled=1 / retry_setup_failed). The factory marker file below is
-# permanent, and the xdr-safe-wifi init script re-creates /etc/wifi-enabled
-# on every boot while the marker is present. Removing the marker (or the
-# flag) still gives the emergency safe-boot behaviour.
+# WiFi default-on (V4.4 real-hw fix 2026-12-24):
+# Ship /etc/wifi-enabled in the ROOTFS so the gate exists before S10boot's
+# kmodloader fires the ra0 hotplug.  V4.3 created the flag in an S15 init
+# script -> hotplug ran first, saw no flag, committed disabled=1 into
+# /etc/config/wireless -> WiFi never came up and stayed off across reboots.
+# Removing /etc/wifi-enabled (overlay whiteout) is the persistent emergency
+# brake; /etc/xdr6088-wifi-default stays as the factory-image marker.
+: > files/etc/wifi-enabled
 : > files/etc/xdr6088-wifi-default
+test -f files/etc/wifi-enabled || fail "wifi-enabled rootfs flag"
 test -f files/etc/xdr6088-wifi-default || fail "xdr6088-wifi-default marker"
 grep -F "set network.lan.ipaddr='${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
     || fail "lan-ip uci-defaults missing CIDR /24 (netifd /32 regression)"
@@ -247,23 +199,15 @@ grep -q "START=01" files/etc/init.d/95-xdr6088-clock-floor || fail "clock floor 
 ln -sfn ../init.d/95-xdr6088-clock-floor files/etc/rc.d/S0195-xdr6088-clock-floor
 test -L files/etc/rc.d/S0195-xdr6088-clock-floor || fail "clock floor rc.d symlink"
 
-# Second line of defense for wifi safe boot (runs S15, network is S20):
-# force every wifi-device section disabled unless the operator flag exists.
-# Covers later boots where /etc/config/wireless persists and netifd would
-# otherwise bring up radios before the hotplug hook re-disables them.
+# Emergency brake for WiFi safe boot (START=09, BEFORE S10boot/kmodloader):
+# factory images ship /etc/wifi-enabled in the rootfs.  If the operator
+# removes that flag (overlay whiteout), force every wifi-device disabled
+# before the driver is loaded and the ra0 hotplug runs, so the radios stay
+# off persistently across reboots.
 cat > files/etc/init.d/xdr-safe-wifi <<'EOF'
 #!/bin/sh /etc/rc.common
-START=15
+START=09
 boot() {
-	# Factory default is "WiFi on". The gate file /etc/wifi-enabled is the
-	# emergency brake: remove it to get the V4.2-style safe boot (radios
-	# forced off). /etc/xdr6088-wifi-default marks a factory image, so the
-	# flag is re-created on every boot instead of only on the first boot.
-	if [ -f /etc/xdr6088-wifi-default ] && [ ! -f /etc/wifi-enabled ]; then
-		touch /etc/wifi-enabled
-		logger -t xdr-safe-wifi "factory default: re-enabled WiFi (remove /etc/wifi-enabled for safe boot)"
-	fi
-
 	[ -f /etc/wifi-enabled ] && return 0
 	[ -f /etc/config/wireless ] || return 0
 	for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device.*/\1/p"); do
@@ -275,10 +219,11 @@ boot() {
 EOF
 chmod 0755 files/etc/init.d/xdr-safe-wifi
 sh -n files/etc/init.d/xdr-safe-wifi || fail "xdr-safe-wifi syntax"
-grep -q "xdr6088-wifi-default" files/etc/init.d/xdr-safe-wifi \
-    || fail "xdr-safe-wifi missing factory-default re-enable logic"
-ln -sfn ../init.d/xdr-safe-wifi files/etc/rc.d/S15xdr-safe-wifi
-test -L files/etc/rc.d/S15xdr-safe-wifi || fail "xdr-safe-wifi rc.d symlink"
+grep -q "START=09" files/etc/init.d/xdr-safe-wifi || fail "xdr-safe-wifi must run before S10boot"
+grep -q "/etc/wifi-enabled" files/etc/init.d/xdr-safe-wifi || fail "xdr-safe-wifi missing flag check"
+rm -f files/etc/rc.d/S15xdr-safe-wifi
+ln -sfn ../init.d/xdr-safe-wifi files/etc/rc.d/S09xdr-safe-wifi
+test -L files/etc/rc.d/S09xdr-safe-wifi || fail "xdr-safe-wifi rc.d symlink"
 
 # daeuniverse feed public key (https://openwrt.daeuniverse.org/public-key.pem)
 cat > files/etc/apk/keys/daeuniverse.pem <<'EOF'
@@ -380,6 +325,8 @@ CONFIG_PACKAGE_kmod-ip6tables-extra=y
 CONFIG_PACKAGE_kmod-ebtables=y
 CONFIG_PACKAGE_kmod-ebtables-ipv4=y
 CONFIG_PACKAGE_kmod-ebtables-ipv6=y
+# xtables-nft kernel compat layer: unavailable in LuCI Software until baked
+CONFIG_PACKAGE_kmod-nft-compat=y
 # NAS / share filesystems (from 7dr7299)
 CONFIG_PACKAGE_kmod-fs-ksmbd=y
 CONFIG_PACKAGE_kmod-fs-nfs-v3=y

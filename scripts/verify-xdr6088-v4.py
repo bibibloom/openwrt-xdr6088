@@ -70,6 +70,8 @@ REQUIRED = [
     "kmod-ipt-offload", "kmod-ipt-iprange", "kmod-ipt-conntrack-extra",
     "kmod-ip6tables-extra",
     "kmod-ebtables", "kmod-ebtables-ipv4", "kmod-ebtables-ipv6",
+    # xtables-nft kernel compat layer (V4.4: was orange "unavailable" in LuCI)
+    "kmod-nft-compat",
     # NAS / share filesystems (from 7dr7299)
     "kmod-fs-ksmbd", "kmod-fs-nfs-v3", "kmod-fs-autofs4", "kmod-fs-smbfs-common",
     # LuCI base
@@ -193,15 +195,17 @@ def check_dtsi(path: Path) -> list:
 
 
 def check_wifi_hotplug(path: Path) -> list:
-    # V4.1 real-hw freeze (2026-12-23): hotplug auto-ran `wifi up` and the
-    # closed driver froze the whole kernel. The gate must be present and the
-    # unconditional up call must be gone.
+    # V4.4: /etc/wifi-enabled ships in the rootfs.  Hotplug must clear any
+    # persisted disabled=1 when the flag is present (so WiFi is on by
+    # default), and force disabled=1 when the flag is removed (emergency brake).
     errs = []
     sh = path.read_text(encoding="utf-8", errors="replace")
     if "/etc/wifi-enabled" not in sh:
         errs.append("wifi hotplug: /etc/wifi-enabled gate missing")
-    if '[ "$need_up" = "1" ] && /sbin/wifi up' in sh:
-        errs.append("wifi hotplug: unconditional `wifi up` still present")
+    if 'uci -q delete "wireless.$r.disabled"' not in sh:
+        errs.append("wifi hotplug: active enable path missing")
+    if 'uci -q set "wireless.$r.disabled=1"' not in sh:
+        errs.append("wifi hotplug: emergency brake missing")
     if "wifi config" not in sh:
         errs.append("wifi hotplug: `wifi config` call missing")
     return errs
@@ -227,22 +231,21 @@ def check_fw4_hnat_guard(path: Path) -> list:
     return errs
 
 
-def check_luci_offload_hnat(path: Path) -> list:
-    # The LuCI "Hardware flow offloading" option must drive turboacc's
-    # mediatek_hnat fastpath instead of arming the conflicting
-    # flow_offloading_hw path.
+def check_luci_zones_stock(path: Path) -> list:
+    # V4.4: 016 was removed (uci.commit / L.reload do not exist in LuCI 25.12
+    # and broke Save & Apply).  Stock zones.js must be intact; 015 fw4 guard
+    # alone prevents the nftables flags-offload / HNAT freeze.
     errs = []
     try:
         sh = path.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
-        return [f"luci offload: cannot read {path}: {e}"]
-    if "Hardware flow offloading (MediaTek HNAT)" not in sh:
-        errs.append("luci offload: HNAT-aware label missing")
-    if "mediatek_hnat" not in sh:
-        errs.append("luci offload: turboacc mediatek_hnat fastpath not referenced")
-    if "uci.set('firewall', section_id, 'flow_offloading_hw', null)" not in sh \
-            and "uci.set('firewall', section_id, 'flow_offloading_hw', null)" not in sh:
-        errs.append("luci offload: flow_offloading_hw is still written")
+        return [f"luci zones: cannot read {path}: {e}"]
+    if "Hardware flow offloading (MediaTek HNAT)" in sh:
+        errs.append("luci zones: stale 016 patch detected")
+    if "uci.commit(" in sh or "L.reload(" in sh:
+        errs.append("luci zones: non-existent LuCI API call detected")
+    if "uci.set('firewall', section_id, 'flow_offloading_hw', value === '2' ? '1' : null)" not in sh:
+        errs.append("luci zones: stock flow_offloading_hw write missing")
     return errs
 
 
@@ -314,7 +317,7 @@ def main() -> int:
     if args.fw4_uc:
         errs += check_fw4_hnat_guard(Path(args.fw4_uc))
     if args.luci_zones:
-        errs += check_luci_offload_hnat(Path(args.luci_zones))
+        errs += check_luci_zones_stock(Path(args.luci_zones))
     if args.sysupgrade_bin:
         errs += check_sysupgrade_bin(Path(args.sysupgrade_bin))
 

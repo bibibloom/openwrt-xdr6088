@@ -6,8 +6,8 @@ payload for the fixes that went in on 2026-12-24, so we never have to trust
 that a patch "should" have landed:
 
   015 firewall4 HNAT guard      -> /usr/share/ucode/fw4.uc
-  016 luci offload -> HNAT      -> /www/luci-static/resources/view/firewall/zones.js
-  wifi gate factory marker      -> /etc/init.d/xdr-safe-wifi + /etc/xdr6088-wifi-default
+  stock LuCI zones.js (no 016)  -> /www/luci-static/resources/view/firewall/zones.js
+  wifi default-on rootfs flag   -> /etc/wifi-enabled + /etc/init.d/xdr-safe-wifi
   lan ipaddr CIDR               -> /etc/uci-defaults/99-xdr6088-lan-ip
   dead video feed cleanup       -> /etc/uci-defaults/98-xdr6088-fix-feeds
   baked kmods                   -> /lib/apk/db/installed
@@ -82,6 +82,8 @@ def read_files_from_squashfs(sqfs, wanted):
     def read(path):
         node = img.root
         for part in [p for p in path.split("/") if p]:
+            if not hasattr(node, "children") or part not in node.children:
+                return None
             node = node.children[part]
         for meth in ("read_bytes", "read_file", "get_bytes"):
             if hasattr(node, meth):
@@ -109,6 +111,25 @@ def read_files_from_squashfs(sqfs, wanted):
     return out
 
 
+def read_file_bytes(sqfs, path):
+    """Return raw bytes of one file inside the squashfs, or b''."""
+    img = SquashFsImage.from_file(sqfs)
+    node = img.root
+    for part in [p for p in path.split("/") if p]:
+        node = node.children[part]
+    for meth in ("read_bytes", "read_file", "get_bytes"):
+        if hasattr(node, meth):
+            try:
+                r = getattr(node, meth)()
+                if callable(r):
+                    r = r()
+                if isinstance(r, bytes):
+                    return r
+            except Exception:
+                pass
+    return b""
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
@@ -132,28 +153,44 @@ def main():
     checks = [
         # 015 firewall4 HNAT guard
         ("/usr/share/ucode/fw4.uc", ["ignoring flow_offloading_hw"]),
-        # 016 luci firewall page -> turboacc HNAT
+        # V4.4: stock LuCI firewall zones.js (016 removed)
         ("/www/luci-static/resources/view/firewall/zones.js",
-         ["Hardware flow offloading (MediaTek HNAT)",
-          "uci.get('turboacc','config','fastpath')",
-          "mediatek_hnat"]),
-        # WiFi gate factory marker (reboot-safe WiFi)
-        ("/etc/init.d/xdr-safe-wifi",
-         ["xdr6088-wifi-default", "factory default: re-enabled WiFi"]),
+         ["flow_offloading_hw',value==='2'?'1':null"]),
+        # WiFi default-on rootfs flag + emergency brake
+        ("/etc/init.d/xdr-safe-wifi", ["START=09", "/etc/wifi-enabled"]),
+        ("/etc/wifi-enabled", [""]),
+        ("/etc/hotplug.d/net/10-mtwifi-detect",
+         ['uci -q delete "wireless.$r.disabled"']),
         ("/etc/xdr6088-wifi-default", [""]),
         # dead 'video' feed removal
         ("/etc/uci-defaults/98-xdr6088-fix-feeds", ["video"]),
         ("/etc/uci-defaults/99-xdr6088-lan-ip", ["ipaddr='192.168.6.1/24'"]),
     ]
     results = read_files_from_squashfs(sqfs, {p: n for p, n in checks})
+    fails = []
+
+    # Negative assertion: no 016 LuCI patch and no non-existent LuCI APIs
+    zones = read_file_bytes(sqfs, "/www/luci-static/resources/view/firewall/zones.js")
+    for bad in (b"Hardware flow offloading (MediaTek HNAT)", b"uci.commit(", b"L.reload("):
+        if bad in zones:
+            log(f"  FAIL  /www/luci-static/resources/view/firewall/zones.js contains {bad!r}")
+            fails.append("stale-016:" + bad.decode())
 
     log("\n== payload checks ==")
-    fails = []
     for path, needles in checks:
-        found = results.get(path, [])
-        if not found and needles == [""]:
-            log(f"  SKIP  {path} (marker file, presence not verifiable by grep)")
+        if needles == [""]:
+            # Empty marker file: presence is verifiable via the directory tree.
+            try:
+                img = SquashFsImage.from_file(sqfs)
+                node = img.root
+                for part in [p for p in path.split("/") if p]:
+                    node = node.children[part]
+                log(f"  ok    {path}  (marker file present)")
+            except (KeyError, AttributeError):
+                log(f"  FAIL  {path}  (marker file missing)")
+                fails.append(path)
             continue
+        found = results.get(path, [])
         missing = [n for n in needles if n not in found]
         if missing:
             log(f"  FAIL  {path}")
@@ -191,6 +228,7 @@ def main():
         "kmod-nft-socket", "kmod-inet-diag", "kmod-netlink-diag",
         "kmod-ipsec", "kmod-usb-net", "kmod-usb-serial", "kmod-bonding",
         "kmod-fuse", "kmod-fs-cifs", "kmod-fs-nfs", "kmod-ipt-tproxy",
+        "kmod-nft-compat",
     ]
     found_kmods = set()
     for m in re.finditer(rb"P:(kmod-[a-z0-9-]+)\n", blob):

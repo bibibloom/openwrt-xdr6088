@@ -1,4 +1,4 @@
-name: Build TP-Link XDR6088 V4.3 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
+name: Build TP-Link XDR6088 V4.4 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       release_tag:
         description: 'Release 标签（仅在 publish_release 为 true 时使用）'
         required: false
-        default: 'v4.3-19216861'
+        default: 'v4.4-19216861'
       publish_release:
         description: '是否同时发布公开 Release'
         required: false
@@ -141,23 +141,31 @@ jobs:
             || { echo 'FAIL: xdr6088 upgrade route is not nand_do_upgrade'; exit 1; }
           grep -q 'root=/dev/fit0' target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi \
             && { echo 'FAIL: fitblk bootargs still in dtsi'; exit 1; }
-          # WiFi gate must survive reboots: a uci-defaults script is deleted
-          # after first boot, so the flag has to be re-created by the init
-          # script via the permanent /etc/xdr6088-wifi-default marker.
+          # WiFi default-on: /etc/wifi-enabled must ship in the ROOTFS so it
+          # is present before S10boot's kmodloader fires the ra0 hotplug.
+          # V4.3 created it in S15 -> hotplug committed disabled=1 first.
+          test -f files/etc/wifi-enabled \
+            || { echo 'FAIL: rootfs /etc/wifi-enabled flag missing'; exit 1; }
           test -f files/etc/xdr6088-wifi-default \
             || { echo 'FAIL: factory wifi-default marker missing'; exit 1; }
-          grep -q 'xdr6088-wifi-default' files/etc/init.d/xdr-safe-wifi \
-            || { echo 'FAIL: xdr-safe-wifi lacks factory-default re-enable logic'; exit 1; }
-          test -f files/etc/uci-defaults/97-xdr6088-wifi-enabled \
-            && { echo 'FAIL: one-shot uci-defaults for wifi-enabled must not exist'; exit 1; }
+          grep -q 'START=09' files/etc/init.d/xdr-safe-wifi \
+            || { echo 'FAIL: xdr-safe-wifi must run before S10boot'; exit 1; }
+          test -L files/etc/rc.d/S09xdr-safe-wifi \
+            || { echo 'FAIL: xdr-safe-wifi S09 rc.d symlink missing'; exit 1; }
+          grep -Fq 'uci -q delete "wireless.$r.disabled"' \
+            package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect \
+            || { echo 'FAIL: wifi hotplug lacks active enable path'; exit 1; }
           # Hardware offload guard: fw4 must refuse the nftables hw path
           # while MediaTek HNAT owns the PPE engine (cold-boot hard lock).
+          # 016 LuCI patch is REMOVED in V4.4 (uci.commit / L.reload do not
+          # exist in LuCI 25.12 -> broke Save & Apply); stock zones.js must
+          # be untouched.
           grep -rq 'MTK HNAT is active' package/network/config/firewall4/patches/*.patch \
             || { echo 'FAIL: fw4 HNAT guard patch not staged'; exit 1; }
           grep -q 'Hardware flow offloading (MediaTek HNAT)' \
             feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js \
-            || { echo 'FAIL: luci firewall offload HNAT patch not applied'; exit 1; }
-          echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format, wifi gate, hw-offload guard)"
+            && { echo 'FAIL: stale 016 LuCI patch must not be applied'; exit 1; }
+          echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format, wifi default-on, hw-offload guard)"
 
 
       - name: Restore cached downloads and ccache
@@ -166,9 +174,9 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v43-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v44-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
           restore-keys: |
-            xdr6088-v43-${{ runner.os }}-
+            xdr6088-v44-${{ runner.os }}-
 
       - name: Build firmware
         working-directory: openwrt-25.12
@@ -192,7 +200,7 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v43-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v44-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
 
 
       - name: Collect artifacts + sha256
@@ -213,13 +221,13 @@ jobs:
           # one, so it cannot be relied on to have produced it.
           cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest artifacts/manifest.txt
           cp feeds-commits.txt artifacts/feeds-commits.txt
-          cd artifacts && sha256sum * > sha256sums-v4.1.txt && cd ..
+          cd artifacts && sha256sum * > sha256sums-v4.4.txt && cd ..
           ls -la artifacts/
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xdr6088-v4.1-firmware
+          name: xdr6088-v4.4-firmware
           path: openwrt-25.12/artifacts/
           retention-days: 30
 
