@@ -1,0 +1,12 @@
+# The recipe is built inside Linux GitHub Actions runners.  CRLF line
+# endings break `patch -p1` and the shell scripts, so keep every tracked
+# text file LF-only regardless of the Windows checkout settings.
+* text=auto eol=lf
+
+*.patch  text eol=lf
+*.sh     text eol=lf
+*.py     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.config text eol=lf
+*.md     text eol=lf
