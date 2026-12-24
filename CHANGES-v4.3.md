@@ -60,7 +60,7 @@ ping / SSH / HTTP / IPv6 链路本地 / ARP 全部静默。
 
 ---
 
-## 三、kmod 依赖补齐（41 个新增）
+## 三、kmod 依赖补齐（59 个新增，共 71 个）
 
 ### 背景
 ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源**均不发布任何 kmod 包**，
@@ -68,6 +68,10 @@ ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源
 **凡是不烤进固件的 kmod，永远无法运行期补装。**
 
 因此 honk / nikki / appfilter 这类插件所需的 kmod 只能预先烤入。
+
+> 注：固件里最终有 **71 个 kmod**。其中一部分是基座默认带入的（crypto 全家、fs-exfat/ext4/ntfs3/vfat、
+> nls-\*、usb-storage\*、tcp-bbr、dummy、nft-compat、sched-core、scsi-core 等，V4.2 实机实测已有 83 个），
+> 下表是本次**显式新增**的部分。
 
 ### 分组（全部 =y 烤入）
 | 场景 | kmod |
@@ -77,28 +81,92 @@ ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源
 | USB 网卡 / 4G·5G 模块 | usb-net、usb-net-cdc-ether、usb-net-cdc-mbim、usb-net-qmi-wwan、usb-net-rndis、usb-net-rtl8152、usb-net-asix |
 | USB 串口调试 | usb-serial、usb-serial-option、usb-serial-qualcomm、usb-serial-wwan、ch341、cp210x、ftdi、pl2303 |
 | 挂载 / 存储 | fuse、fs-f2fs、fs-hfsplus、fs-cifs、fs-nfs-common、fs-nfs |
+| **iptables 匹配集** | ipt-extra、ipt-nat-extra、ipt-filter、ipt-hashlimit、ipt-tee、ipt-u32、ipt-raw6、ipt-offload、ipt-iprange、ipt-conntrack-extra |
+| **ip6tables** | ip6tables-extra |
+| **ebtables** | ebtables、ebtables-ipv4、ebtables-ipv6 |
+| **共享文件系统** | fs-ksmbd（Samba）、fs-nfs-v3、fs-autofs4、fs-smbfs-common |
 | 其他 | bonding、inet-diag、**netlink-diag**、**nft-socket**、usb-printer、pptp、l2tp、pppol2tp |
 | 专用 | **veth**（honk 唯一缺口）、**oaf**（应用过滤） |
+
+> 后 18 个（iptables/ip6tables/ebtables/共享文件系统）借鉴自 **7dr7299 配方**
+> （`bibibloom/openwrt-7dr7299`，同一上游基座），包名全部对构建基座的 1002 个
+> `KernelPackage/` 逐一验证存在。
+>
+> 25.12 已把 `ipt-iface` / `ipt-ipmark` / `ipt-proto` / `ipt-ipv4options` / `ipt-compat-xtables`
+> **并入 `kmod-ipt-extra`**，所以只断言聚合包，不写不存在的符号。
 
 ### 依赖闭包教训
 - honk 需要 7 个 kmod，V4.2 已装 6 个，唯一缺 `kmod-veth`。
 - nikki 需要 inet-diag，而 inet-diag **传递依赖** `kmod-netlink-diag` —— 烤 kmod 必须查闭包，不能只看顶层。
 - `kmod-iptables`（LuCI 曾提示的 UPnP 依赖）**在上游根本不存在**（构建基座、ImmortalWrt master 的 netfilter.mk 均无该符号），
-  是官方源打包的幽灵依赖，无法烤入。解法：UPnP 本体直接烤进固件，编译期走构建基座自身自洽的依赖链。
+  是官方源打包的幽灵依赖，无法烤入。
 
 ---
 
-## 四、UPnP 直接烤入
+## 四、固件最小化：只烤 kmod，用户态一律后装
 
-`miniupnpd-nftables` + `luci-app-upnp` 改为 `=y`。理由同上：feed 版 iptables-nft 引用了不存在的
-`kmod-iptables`，运行期安装必然失败；编译期用构建基座自带的 iptables-nft → `kmod-ipt-core` 则完全正常。
-刷完 V4.3 后 UPnP 开箱即用。
+### 原则
+- **kmod** → 必须烤（25.12 任何公共源都不发布 kmod）。
+- **用户态包** → 源里有的就不烤，需要时 `apk add`。
 
-`appfilter` + `luci-app-appfilter` 保持 `=m`（用户态包官方源有，运行期可装）。
+### 从镜像中移除（后装）
+| 包 | 源 |
+|---|---|
+| `miniupnpd-nftables` | packages feed |
+| `luci-app-upnp` | luci feed |
+| `iptables-nft` | base feed |
+| `ip-full` / `ip-tiny` | base feed |
+| `tc-tiny` | base feed |
+| `curl` | packages feed |
+| `ca-bundle` | base feed |
+| `zram-swap` | base feed |
+
+### 保留（公共源**没有**，无法后装）
+| 包 | 原因 |
+|---|---|
+| `wifi-dats` | MT7986 的 l1profile/`.dat` 校准数据，mt_wifi 加载硬件校准的来源；且已在 `/etc/upgrade/keep.d/wifi-dats` 保留 |
+| `mtwifi-cfg-ucode`、`luci-app-mtwifi-cfg`(+i18n) | 底座自带（`package/mtk/applications/`），WiFi 配置界面 |
+| `luci-app-turboacc-mtk`(+i18n) | 底座自带，**硬件加速入口**（驱动 HNAT 的就是它） |
+| `luci-app-eqos-mtk`(+i18n) | 底座自带，QoS 界面（其 kmod 已烤） |
+| `luci`、`luci-compat`、`luci-mod-admin-full`、`luci-i18n-base-zh-cn` | LuCI 框架本体 |
+
+> 底座 `package/mtk/applications/` 自带的包任何公共源都没有 → 无法后装。
+> 这也是为什么这几个的 **i18n 衍生包也必须留**。
+
+### `ip-full` 不会与 `ip-tiny` 冲突
+两者是 variant 包，但走 apk **alternatives** 机制而非互斥共存：
+```
+/sbin/ip -> /usr/libexec/ip-full
+alternatives: 300:/sbin/ip:/usr/libexec/ip-full
+```
+V4.2 实机 `ip-tiny` 根本没装（count=0）。现在两个都不预装，`apk add ip-full` 干净安装。
 
 ---
 
-## 五、软件源死源清理
+## 五、常用插件的安装方式
+
+刷完 V4.3 后按需安装（内核依赖已在固件里）：
+
+```sh
+apk update
+
+# UPnP
+apk add miniupnpd-nftables luci-app-upnp
+
+# 应用过滤（内核模块 kmod-oaf 已烤入）
+apk add appfilter luci-app-appfilter
+
+# honk / nikki（eBPF 代理）
+apk add honk@daeuniverse luci-app-honk@daeuniverse luci-i18n-daeuniverse-zh-cn@daeuniverse
+apk add nikki
+```
+
+> `kmod-veth` / `kmod-nft-socket` / `kmod-netlink-diag` / `kmod-ipt-extra` 等依赖已全部烤入固件，
+> 所以上面这些命令不会再报 "no such package"。
+
+---
+
+## 六、软件源死源清理
 
 `distfeeds.list` 里的 `video` 源在上游 ImmortalWrt 25.12 **不存在**
 （vsean 302 → mirrors.pku.edu.cn 404，官方 downloads.immortalwrt.org 同样 404），
@@ -106,7 +174,7 @@ ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源
 
 ---
 
-## 六、其他既有修复（沿用）
+## 七、其他既有修复（沿用）
 
 | 提交 | 内容 |
 |---|---|
@@ -119,7 +187,7 @@ ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源
 
 ---
 
-## 七、CI 侧（不影响固件，只省额度）
+## 八、CI 侧（不影响固件，只省额度）
 
 - 删除失败后的 `make -j1` **全量重编**（原逻辑每次失败额外烧 100+ 分钟），改为原地重试后 fail fast。
 - 缓存 `dl/`（源码包 + 工具链下载）与 `ccache`，第二次编译起显著加速。
@@ -130,7 +198,7 @@ ImmortalWrt 全版本（24.10.x / 25.12 SNAPSHOT / 25.12.x 正式版）公共源
 
 ---
 
-## 八、刷机后自检
+## 九、刷机后自检
 
 ```sh
 # 硬件加速走 HNAT
@@ -144,11 +212,28 @@ nft list ruleset | grep -c 'flags offload'      # 期望 0
 # WiFi 跨重启标志
 ls -l /etc/wifi-enabled /etc/xdr6088-wifi-default
 
-# kmod 是否就位
+# kmod 数量（基座默认 + 本次新增，期望 71+）
 grep -c '^P:kmod-' /lib/apk/db/installed
 
-# 软件源
+# 新增的 18 个 kmod 是否就位
+for k in ipt-extra ip6tables-extra ebtables fs-ksmbd fs-nfs-v3 veth oaf; do
+    grep -q "^P:kmod-$k\$" /lib/apk/db/installed && echo "ok   $k" || echo "MISS $k"
+done
+
+# LAN 地址是 CIDR 形式（不是裸地址，裸地址会导致 DHCP 静默失效）
+grep ipaddr /etc/uci-defaults/99-xdr6088-lan-ip 2>/dev/null || uci get network.lan.ipaddr
+
+# 软件源（video 死源已清理）
 apk update                                      # 期望 OK，无 video 源报错
 ```
 
 刷机后若想开硬件加速：**网络 → 网络加速 → 快速转发引擎 = MediaTek HNAT**（不是防火墙页的「硬件流量卸载」）。
+
+插件按需安装（内核依赖已在固件里，见第五节）：
+```sh
+apk update
+apk add miniupnpd-nftables luci-app-upnp
+apk add appfilter luci-app-appfilter
+apk add honk@daeuniverse luci-app-honk@daeuniverse luci-i18n-daeuniverse-zh-cn@daeuniverse
+apk add nikki
+```
