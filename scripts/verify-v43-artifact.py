@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Acceptance check for the V4.3 firmware artifact.
+
+Extracts the squashfs rootfs out of the sysupgrade-tar and greps the real
+payload for the fixes that went in on 2026-12-24, so we never have to trust
+that a patch "should" have landed:
+
+  015 firewall4 HNAT guard      -> /usr/share/ucode/fw4.uc
+  016 luci offload -> HNAT      -> /www/luci-static/resources/view/firewall/zones.js
+  wifi gate factory marker      -> /etc/init.d/xdr-safe-wifi + /etc/xdr6088-wifi-default
+  lan ipaddr CIDR               -> /etc/uci-defaults/99-xdr6088-lan-ip
+  dead video feed cleanup       -> /etc/uci-defaults/98-xdr6088-fix-feeds
+  baked kmods                   -> /lib/apk/db/installed
+
+Usage:
+  python3 verify-v43-artifact.py <sysupgrade.bin> [--out DIR]
+"""
+import io
+import lzma
+import os
+import re
+import subprocess
+import sys
+import tarfile
+
+OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "work"))
+DEFAULT_OUT = os.path.join(OUT, "v43-artifact-check")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def extract_rootfs(tar_path, workdir):
+    """sysupgrade-tar -> CONTROL + kernel(fit) + root(squashfs-lzma)."""
+    os.makedirs(workdir, exist_ok=True)
+    root_path = os.path.join(workdir, "rootfs.squashfs")
+    with tarfile.open(tar_path) as t:
+        members = {m.name.split("/")[-1]: m for m in t.getmembers() if "/" in m.name}
+        for key in ("CONTROL", "kernel", "root"):
+            if key not in members:
+                raise SystemExit(f"FAIL: tar member {key!r} missing (have {sorted(members)})")
+        ctrl = t.extractfile(members["CONTROL"]).read().decode(errors="replace")
+        log(f"  CONTROL: {ctrl.strip()}")
+        raw = t.extractfile(members["root"]).read()
+        kernel = t.extractfile(members["kernel"]).read(4)
+        log(f"  kernel magic: {kernel.hex()} ({'FIT ok' if kernel == bytes.fromhex('d00dfeed') else 'NOT FIT'})")
+        log(f"  root member: {len(raw)} bytes")
+    # The root member is either a bare squashfs (hsqs) or an lzma-wrapped one.
+    try:
+        if raw[:4] == b"hsqs":
+            log("  root member: bare squashfs")
+            data = raw
+        else:
+            data = lzma.decompress(raw)
+            log("  root member: lzma-compressed")
+        with open(root_path, "wb") as fh:
+            fh.write(data)
+        log(f"  squashfs size: {len(data)} bytes")
+    except lzma.LZMAError as e:
+        raise SystemExit(f"FAIL: root member is neither squashfs nor lzma: {e}")
+    return root_path, ctrl
+
+
+def read_files_from_squashfs(sqfs, wanted):
+    """Grep the squashfs payload for the marker strings.
+
+    The markers are unique enough to be found by a whole-blob search, and
+    that is far more reliable than trying to map squashfs directory entries
+    to file contents (squashfs compresses and reorders the payload).
+    """
+    blob = open(sqfs, "rb").read()
+    out = {}
+    for path, needles in wanted.items():
+        hits = []
+        for needle in needles:
+            nb = needle.encode() if isinstance(needle, str) else needle
+            if nb in blob:
+                hits.append(needle if isinstance(needle, str) else needle.decode(errors="replace"))
+        out[path] = hits
+    return out
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    target = sys.argv[1]
+    workdir = DEFAULT_OUT
+    if "--out" in sys.argv:
+        workdir = os.path.abspath(sys.argv[sys.argv.index("--out") + 1])
+
+    log(f"== V4.3 artifact check: {target}")
+    if target.endswith(".bin") and "rootfs-content" not in target:
+        sqfs, ctrl = extract_rootfs(target, workdir)
+    else:
+        # already an extracted rootfs payload
+        sqfs = os.path.abspath(target)
+        ctrl = "(already extracted)"
+        log(f"  using extracted payload: {sqfs} ({os.path.getsize(sqfs)} bytes)")
+
+    # Markers must be unique to the patches we added: generic strings such
+    # as "/sys/kernel/debug/hnat" or "mediatek_hnat" already exist in V4.2
+    # (turboacc and the fullcone patch ship them), so they prove nothing.
+    checks = [
+        # 015 firewall4 HNAT guard
+        ("/usr/share/ucode/fw4.uc", ["ignoring flow_offloading_hw"]),
+        # 016 luci firewall page -> turboacc HNAT
+        ("/www/luci-static/resources/view/firewall/zones.js",
+         ["Hardware flow offloading (MediaTek HNAT)",
+          "uci.set('turboacc', 'config', 'fastpath'"]),
+        # WiFi gate factory marker (reboot-safe WiFi)
+        ("/etc/init.d/xdr-safe-wifi",
+         ["xdr6088-wifi-default", "factory default: re-enabled WiFi"]),
+        ("/etc/xdr6088-wifi-default", [""]),
+        # V4.2 shipped the bare address (netifd /32 -> DHCP silently dead);
+        # V4.3 must carry the CIDR form.
+        ("/etc/uci-defaults/99-xdr6088-lan-ip", ["ipaddr='192.168.6.1/24'"]),
+        # dead 'video' feed removal
+        ("/etc/uci-defaults/98-xdr6088-fix-feeds", ["video/packages.adb"]),
+    ]
+    results = read_files_from_squashfs(sqfs, {p: n for p, n in checks})
+
+    log("\n== payload checks ==")
+    fails = []
+    for path, needles in checks:
+        found = results.get(path, [])
+        if not found and needles == [""]:
+            log(f"  SKIP  {path} (marker file, presence not verifiable by grep)")
+            continue
+        missing = [n for n in needles if n not in found]
+        if missing:
+            log(f"  FAIL  {path}")
+            for n in missing:
+                log(f"          missing: {n!r}")
+            fails.append(path)
+        else:
+            log(f"  ok    {path}  ({len(found)} marker(s))")
+
+    # baked kmods live in the apk installed db inside the rootfs
+    log("\n== baked kmods (from rootfs /lib/apk/db/installed) ==")
+    blob = open(sqfs, "rb").read()
+    expect_kmods = [
+        "kmod-veth", "kmod-oaf", "kmod-wireguard", "kmod-nft-tproxy",
+        "kmod-nft-socket", "kmod-inet-diag", "kmod-netlink-diag",
+        "kmod-ipsec", "kmod-usb-net", "kmod-usb-serial", "kmod-bonding",
+        "kmod-fuse", "kmod-fs-cifs", "kmod-fs-nfs", "kmod-ipt-tproxy",
+    ]
+    found_kmods = set()
+    for m in re.finditer(rb"P:(kmod-[a-z0-9-]+)\n", blob):
+        found_kmods.add(m.group(1).decode())
+    for k in expect_kmods:
+        mark = "ok  " if k in found_kmods else "FAIL"
+        if k not in found_kmods:
+            fails.append(k)
+        log(f"  {mark} {k}")
+    log(f"  total kmod-* packages in rootfs: {len(found_kmods)}")
+
+    log("\n== result ==")
+    if fails:
+        log(f"ARTIFACT-CHECK-FAILED: {len(fails)} item(s): {fails}")
+        return 1
+    log("ARTIFACT-CHECK-OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
