@@ -153,13 +153,29 @@ jobs:
             || { echo 'FAIL: luci firewall offload HNAT patch not applied'; exit 1; }
           echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format, wifi gate, hw-offload guard)"
 
+      - name: Cache downloads and ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt-25.12/dl
+            openwrt-25.12/ccache
+          key: xdr6088-v43-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          restore-keys: |
+            xdr6088-v43-${{ runner.os }}-
+
       - name: Build firmware
         working-directory: openwrt-25.12
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/openwrt-25.12/ccache
         run: |
           echo "BUILD START $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+          # Minutes are the scarce resource on a private repo (2000 min/mo).
+          # The old fallback ran a full `make -j1` rebuild from scratch, which
+          # burned another 100+ minutes on every failure.  Retry in place
+          # instead, then fail fast.
           make -j"$(nproc)" V=s || {
-            echo "::warning::parallel build failed, retrying single-threaded for a clean log"
-            make -j1 V=s || { echo "BUILD-FAILED"; exit 1; }
+            echo "::warning::parallel build failed; retrying in place (no full single-threaded rebuild)"
+            make -j"$(nproc)" V=s || { echo "BUILD-FAILED"; exit 1; }
           }
           echo "BUILD DONE $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
 
