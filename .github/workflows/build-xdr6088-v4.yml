@@ -254,6 +254,6 @@ jobs:
           # itself, not just in the source tree.  The 015/016 patches and
           # the WiFi gate are only meaningful if they are really in the
           # rootfs that will be flashed.
-          python3 ../openwrt-xdr6088/scripts/verify-v43-artifact.py
+          python3 ../openwrt-xdr6088/scripts/verify-v43-artifact.py \
             bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-tplink_tl-xdr6088-squashfs-sysupgrade.bin
 
