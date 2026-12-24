@@ -181,7 +181,7 @@ chmod 0755 files/etc/uci-defaults/99-xdr6088-lan-ip
 # flag) still gives the emergency safe-boot behaviour.
 : > files/etc/xdr6088-wifi-default
 test -f files/etc/xdr6088-wifi-default || fail "xdr6088-wifi-default marker"
-grep -F "set network.lan.ipaddr='\${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
+grep -F "set network.lan.ipaddr='${LAN_IP}/24'" files/etc/uci-defaults/99-xdr6088-lan-ip >/dev/null \
     || fail "lan-ip uci-defaults missing CIDR /24 (netifd /32 regression)"
 
 # Remove the dead 'video' feed line shipped in distfeeds.list. 2026-12-24
