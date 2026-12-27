@@ -7,15 +7,8 @@ on:
         description: '后台管理 IP'
         required: false
         default: '192.168.6.1'
-      release_tag:
-        description: 'Release 标签（仅在 publish_release 为 true 时使用）'
-        required: false
-        default: 'v4.5-19216861'
-      publish_release:
-        description: '是否同时发布公开 Release'
-        required: false
-        type: boolean
-        default: false
+      # Deliberately no release publishing: build artifacts only (user decision).
+
 
 permissions:
   contents: write
