@@ -34,8 +34,8 @@ REQUIRED = [
     "luci-app-turboacc-mtk", "luci-app-eqos-mtk",
     # fullconenat (25.12: kernel nft fullcone; firewall option fullcone 1)
     "kmod-nft-fullcone",
-    # zram 1207 default (inert)
-    "kmod-zram",
+    # V4.5: zram-swap active with zstd backend (256MB) + ip-full (nikki-rs dep)
+    "kmod-zram", "zram-swap", "kmod-lib-zstd", "ip-full",
     # SQM dependency closure (app itself must be absent)
     "kmod-sched-cake", "kmod-ifb",
     "kmod-ipt-ipopt",
@@ -90,6 +90,8 @@ FORBIDDEN = [
     # kmod-oaf moved to REQUIRED (baked kmod, no kmods in 25.12 feeds);
     # the userspace appfilter parts stay forbidden-in-image, install at runtime
     "appfilter", "luci-app-appfilter",
+    # ip-tiny conflicts with the baked ip-full variant (/sbin/ip)
+    "ip-tiny",
 ]
 
 ARTIFACT_PATTERNS = [
@@ -249,6 +251,32 @@ def check_luci_zones_stock(path: Path) -> list:
     return errs
 
 
+def check_config(path: Path) -> list:
+    """V4.5 confirmed compile-time options: zram-zstd, memory shrink, BTF/FTRACE."""
+    errs = []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    must = [
+        "CONFIG_PACKAGE_ip-full=y",
+        "CONFIG_PACKAGE_zram-swap=y",
+        "CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y",
+        "CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y",
+        "CONFIG_KERNEL_ZRAM_BACKEND_LZO=y",
+        "CONFIG_MTK_MEMORY_SHRINK=y",
+        "CONFIG_MTK_MEMORY_SHRINK_AGGRESS=y",
+        "CONFIG_KERNEL_DEBUG_INFO=y",
+        "CONFIG_KERNEL_DEBUG_INFO_BTF=y",
+        "CONFIG_KERNEL_FTRACE=y",
+        "CONFIG_KERNEL_FUNCTION_TRACER=y",
+        "CONFIG_KERNEL_DYNAMIC_FTRACE=y",
+    ]
+    for sym in must:
+        if sym not in lines:
+            errs.append(f"config: missing {sym}")
+    if "CONFIG_PACKAGE_ip-tiny=y" in lines:
+        errs.append("config: ip-tiny must not coexist with ip-full")
+    return errs
+
+
 def check_sysupgrade_bin(path: Path) -> list:
     errs = []
     try:
@@ -287,6 +315,7 @@ def main() -> int:
     ap.add_argument("--luci-zones", default=None)
     ap.add_argument("--sysupgrade-bin", default=None)
     ap.add_argument("--artifacts-dir", default=None)
+    ap.add_argument("--config", default=None)
     args = ap.parse_args()
 
     rc = 0
@@ -318,6 +347,8 @@ def main() -> int:
         errs += check_fw4_hnat_guard(Path(args.fw4_uc))
     if args.luci_zones:
         errs += check_luci_zones_stock(Path(args.luci_zones))
+    if args.config:
+        errs += check_config(Path(args.config))
     if args.sysupgrade_bin:
         errs += check_sysupgrade_bin(Path(args.sysupgrade_bin))
 

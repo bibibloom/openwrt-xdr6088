@@ -1,4 +1,4 @@
-name: Build TP-Link XDR6088 V4.4 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / stock-partition tar.bin)
+name: Build TP-Link XDR6088 V4.5 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / zram-zstd / stock-partition tar.bin)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       release_tag:
         description: 'Release 标签（仅在 publish_release 为 true 时使用）'
         required: false
-        default: 'v4.4-19216861'
+        default: 'v4.5-19216861'
       publish_release:
         description: '是否同时发布公开 Release'
         required: false
@@ -126,11 +126,27 @@ jobs:
           test -L files/etc/rc.d/S0195-xdr6088-clock-floor \
             || { echo 'FAIL: clock floor not enabled at boot'; exit 1; }
           n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch 2>/dev/null | wc -l)
-          [ "$n" -eq 66 ] || { echo "FAIL: expected 66 mt_wifi patches-7673, got $n"; exit 1; }
+          [ "$n" -eq 67 ] || { echo "FAIL: expected 67 mt_wifi patches-7673, got $n"; exit 1; }
           for m in 'Refusing to send Msg1 with all-zero PMK' 'x coordinate is not on curve'; do
             grep -q "$m" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
               || { echo "FAIL: fix2 marker missing: $m"; exit 1; }
           done
+          grep -q 'delete_saeinstance_entry(&pAd->SaeCfg, pEntry)' \
+            package/mtk/drivers/mt_wifi/patches-7673/066-fix-sae-instance-cleanup-delete.patch \
+            || { echo 'FAIL: 066 SAE instance cleanup marker missing'; exit 1; }
+          # V4.5: zram-swap zstd 256MB + ip-full (nikki-rs dep) + memory shrink
+          grep -q "zram_size_mb='256'" files/etc/uci-defaults/97-xdr6088-zram.sh \
+            || { echo 'FAIL: zram uci-defaults size missing'; exit 1; }
+          grep -q "zram_comp_algo='zstd'" files/etc/uci-defaults/97-xdr6088-zram.sh \
+            || { echo 'FAIL: zram uci-defaults zstd missing'; exit 1; }
+          grep -qx 'CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y' .config \
+            || { echo 'FAIL: kernel zstd zram backend missing'; exit 1; }
+          grep -qx 'CONFIG_MTK_MEMORY_SHRINK_AGGRESS=y' .config \
+            || { echo 'FAIL: MTK_MEMORY_SHRINK_AGGRESS missing'; exit 1; }
+          grep -qx 'CONFIG_PACKAGE_ip-full=y' .config \
+            || { echo 'FAIL: ip-full missing (nikki-rs dep)'; exit 1; }
+          ! grep -qx 'CONFIG_PACKAGE_ip-tiny=y' .config \
+            || { echo 'FAIL: ip-tiny variant must not coexist with ip-full'; exit 1; }
           # V4.1 image format bake-ins (12-23 brick lesson: format must be tar,
           # upgrade route must be nand_do_upgrade, DTS must be stock layout)
           sed -n '/define Device\/tplink_tl-xdr-common/,/^endef/p' target/linux/mediatek/image/filogic.mk \
@@ -165,7 +181,7 @@ jobs:
           grep -q 'Hardware flow offloading (MediaTek HNAT)' \
             feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js \
             && { echo 'FAIL: stale 016 LuCI patch must not be applied'; exit 1; }
-          echo "bake-ins OK (66 patches, clock/feed/key, tar.bin format, wifi default-on, hw-offload guard)"
+          echo "bake-ins OK (67 patches, zram-zstd/ip-full/mem-shrink, clock/feed/key, tar.bin format, wifi default-on, hw-offload guard)"
 
 
       - name: Restore cached downloads and ccache
@@ -174,9 +190,9 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v44-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v45-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
           restore-keys: |
-            xdr6088-v44-${{ runner.os }}-
+            xdr6088-v45-${{ runner.os }}-
 
       - name: Build firmware
         working-directory: openwrt-25.12
@@ -200,7 +216,7 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v44-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v45-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
 
 
       - name: Collect artifacts + sha256
@@ -221,13 +237,13 @@ jobs:
           # one, so it cannot be relied on to have produced it.
           cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest artifacts/manifest.txt
           cp feeds-commits.txt artifacts/feeds-commits.txt
-          cd artifacts && sha256sum * > sha256sums-v4.4.txt && cd ..
+          cd artifacts && sha256sum * > sha256sums-v4.5.txt && cd ..
           ls -la artifacts/
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xdr6088-v4.4-firmware
+          name: xdr6088-v4.5-firmware
           path: openwrt-25.12/artifacts/
           retention-days: 30
 
@@ -247,6 +263,7 @@ jobs:
             --xdr-dtsi target/linux/mediatek/dts/mt7986a-tplink-tl-xdr-common.dtsi \
             --wifi-hotplug package/mtk/applications/mtwifi-cfg-ucode/files/etc/hotplug.d/net/10-mtwifi-detect \
             --luci-zones feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js \
+            --config .config \
             --sysupgrade-bin bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-tplink_tl-xdr6088-squashfs-sysupgrade.bin \
             --artifacts-dir bin/targets/mediatek/filogic
 

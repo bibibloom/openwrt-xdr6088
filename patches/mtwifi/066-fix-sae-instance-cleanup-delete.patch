@@ -1,0 +1,27 @@
+From: XDR6088 V4.5 <bibibloom@users.noreply.github.com>
+Subject: [PATCH] mtk: mt_wifi: delete SAE instance on MacTableDeleteEntry
+
+SAEnguine defense-in-depth: upstream 055 only marks an SAE instance
+removable on the deauth path, so when a station's MAC table entry is
+deleted directly (e.g. reassociation on another band, timeout cleanup),
+its SAE instance can survive and be reused for a forged handshake.
+
+Call delete_saeinstance_entry() in MacTableDeleteEntry() right after
+mac_entry_disconn_act(), matching the hanwckf 022-fix-saenguine.patch
+mitigation. Guarded by DOT11_SAE_SUPPORT; no effect on WPA2-only setups.
+
+---
+--- a/mt_wifi/embedded/mgmt/mgmt_entrytb.c
++++ b/mt_wifi/embedded/mgmt/mgmt_entrytb.c
+@@ -1889,6 +1889,11 @@
+ 	/*disconnect first*/
+ 	mac_entry_disconn_act(pAd, pEntry);
+ 
++#ifdef DOT11_SAE_SUPPORT
++	if (IS_ENTRY_CLIENT(pEntry) && MAC_ADDR_EQUAL(pEntry->Addr, pAddr))
++		delete_saeinstance_entry(&pAd->SaeCfg, pEntry);
++#endif /* DOT11_SAE_SUPPORT */
++
+ 	NdisAcquireSpinLock(&pAd->MacTabLock);
+ 
+ 	if (pEntry &&

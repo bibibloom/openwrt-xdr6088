@@ -92,14 +92,19 @@ fi
 # modal appeared and the setting never persisted.  Stock zones.js is restored;
 # 015 fw4 guard alone prevents the nftables flags-offload / HNAT freeze.
 
-echo "== 3/6 mt_wifi patch deck (65 base + 065 fix2 = 66) =="
-cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065"
+echo "== 3/6 mt_wifi patch deck (65 base + 065 + 066 = 67) =="
+cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" \
+   "$RECIPE_DIR/patches/mtwifi/066-fix-sae-instance-cleanup-delete.patch" \
+   package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065/066"
 n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch | wc -l)
-[ "$n" -eq 66 ] || fail "expected 66 mt_wifi patches-7673, got $n"
+[ "$n" -eq 67 ] || fail "expected 67 mt_wifi patches-7673, got $n"
 grep -q "Refusing to send Msg1 with all-zero PMK" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
     || fail "fix2 zero-PMK marker missing"
 grep -q "x coordinate is not on curve" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
     || fail "fix2 owe off-curve marker missing"
+grep -q "delete_saeinstance_entry(&pAd->SaeCfg, pEntry)" \
+    package/mtk/drivers/mt_wifi/patches-7673/066-fix-sae-instance-cleanup-delete.patch \
+    || fail "066 SAE instance cleanup marker missing"
 
 echo "== 4/6 rootfs overlay =="
 mkdir -p files/etc/uci-defaults files/etc/sysctl.d files/etc/apk/keys \
@@ -147,9 +152,26 @@ EOF
 chmod 0755 files/etc/uci-defaults/98-xdr6088-fix-feeds
 test -f files/etc/uci-defaults/98-xdr6088-fix-feeds || fail "fix-feeds uci-default"
 
-# Memory sysctl tuning only (zram stays at 1207 default: packages, inert)
+# V4.5 zram-swap activation (256MB zstd, S15zram from package/system/zram-swap).
+# Built into the image because zstd backend is a compile-time kernel option;
+# no 25.12 feed ships zram modules. LZO backend is retained as a fallback.
+cat > files/etc/uci-defaults/97-xdr6088-zram.sh <<'EOF'
+#!/bin/sh
+uci -q batch <<'UCI'
+set system.@system[0].zram_size_mb='256'
+set system.@system[0].zram_comp_algo='zstd'
+commit system
+UCI
+EOF
+chmod 0755 files/etc/uci-defaults/97-xdr6088-zram.sh
+grep -q "zram_size_mb='256'" files/etc/uci-defaults/97-xdr6088-zram.sh \
+    || fail "zram uci-defaults size missing"
+grep -q "zram_comp_algo='zstd'" files/etc/uci-defaults/97-xdr6088-zram.sh \
+    || fail "zram uci-defaults zstd missing"
+
+# Memory sysctl tuning (zram-swap active in V4.5; swappiness is effective)
 cat > files/etc/sysctl.d/10-xdr6088-mem.conf <<'EOF'
-# XDR6088 V4 memory tuning (512MB RAM, zram packages installed but not activated)
+# XDR6088 V4.5 memory tuning (512MB RAM, zram-swap 256MB zstd active)
 vm.swappiness=150
 vm.page-cluster=0
 vm.dirty_background_bytes=16777216
@@ -369,9 +391,17 @@ CONFIG_PACKAGE_luci-i18n-eqos-mtk-zh-cn=y
 # firewall default config already sets "option fullcone 1" (firewall fullconenat.patch)
 CONFIG_PACKAGE_kmod-nft-fullcone=y
 CONFIG_PACKAGE_kmod-zram=y
-# 'tc' and 'ip' are variant packages.  ip-tiny is the default and stays
-# (ip-full is installed on demand with apk add, they are alternatives
-# managed, not conflicting), so nothing is forbidden here.
+# V4.5: zram-swap + zstd kernel backend (compile-time only) + ip-full (nikki-rs dep)
+CONFIG_PACKAGE_zram-swap=y
+CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y
+CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y
+CONFIG_KERNEL_ZRAM_BACKEND_LZO=y
+CONFIG_PACKAGE_ip-full=y
+!CONFIG_PACKAGE_ip-tiny=y
+# V4.5: mt_wifi RX token shrink (MEMORY_SHRINK_AGGRESS implies MEMORY_SHRINK)
+CONFIG_MTK_MEMORY_SHRINK=y
+CONFIG_MTK_MEMORY_SHRINK_AGGRESS=y
+# 'tc' is a variant package (tc-tiny default); 'ip' is baked as ip-full above.
 CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-ifb=y
 # 'iptables' is a variant package (iptables-nft / iptables-zz-legacy)
@@ -400,7 +430,8 @@ CONFIG_KERNEL_DYNAMIC_FTRACE=y
 !CONFIG_PACKAGE_luci-app-sqm=y
 !CONFIG_PACKAGE_honk=y
 !CONFIG_PACKAGE_luci-app-honk=y
-# NOTE: CONFIG_KERNEL_DEBUG_INFO is implicit-select by BTF — never assert it.
+# V4.5 confirmed: keep the full BTF/FTRACE dependency set for honk + nikki-rs;
+# do not trim them to save kernel image size.
 EOF
 
 echo "PREPARE-OK"

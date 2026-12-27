@@ -165,6 +165,10 @@ def main():
         # dead 'video' feed removal
         ("/etc/uci-defaults/98-xdr6088-fix-feeds", ["video"]),
         ("/etc/uci-defaults/99-xdr6088-lan-ip", ["ipaddr='192.168.6.1/24'"]),
+        # V4.5: zram-swap 256MB zstd activated at S15
+        ("/etc/uci-defaults/97-xdr6088-zram.sh",
+         ["zram_size_mb='256'", "zram_comp_algo='zstd'"]),
+        ("/etc/init.d/zram", ["START=15"]),
     ]
     results = read_files_from_squashfs(sqfs, {p: n for p, n in checks})
     fails = []
@@ -229,16 +233,21 @@ def main():
         "kmod-ipsec", "kmod-usb-net", "kmod-usb-serial", "kmod-bonding",
         "kmod-fuse", "kmod-fs-cifs", "kmod-fs-nfs", "kmod-ipt-tproxy",
         "kmod-nft-compat",
+        # V4.5: zstd zram backend + ip-full (nikki-rs dep)
+        "kmod-zram", "kmod-lib-zstd", "zram-swap", "ip-full",
     ]
-    found_kmods = set()
-    for m in re.finditer(rb"P:(kmod-[a-z0-9-]+)\n", blob):
-        found_kmods.add(m.group(1).decode())
+    found_pkgs = set()
+    for m in re.finditer(rb"P:([a-z0-9-]+)\n", blob):
+        found_pkgs.add(m.group(1).decode())
     for k in expect_kmods:
-        mark = "ok  " if k in found_kmods else "FAIL"
-        if k not in found_kmods:
+        mark = "ok  " if k in found_pkgs else "FAIL"
+        if k not in found_pkgs:
             fails.append(k)
         log(f"  {mark} {k}")
-    log(f"  total kmod-* packages in rootfs: {len(found_kmods)}")
+    if "ip-tiny" in found_pkgs:
+        log("  FAIL  ip-tiny (must not coexist with ip-full)")
+        fails.append("ip-tiny")
+    log(f"  total packages in apk installed db: {len(found_pkgs)}")
 
     log("\n== result ==")
     if fails:
