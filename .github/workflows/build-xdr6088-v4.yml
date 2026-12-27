@@ -243,6 +243,10 @@ jobs:
       - name: Verify firmware
         working-directory: openwrt-25.12
         run: |
+          # PySquashfsImage is needed by verify-v43-artifact.py to read the
+          # payload inside the squashfs (was missing on the runner and made
+          # the payload acceptance step fail even when the image was good).
+          pip install --quiet PySquashfsImage
           # 25.12 has no top-level `make manifest` target; the image build
           # already emits the apk manifest next to the images.
           cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest manifest.txt
