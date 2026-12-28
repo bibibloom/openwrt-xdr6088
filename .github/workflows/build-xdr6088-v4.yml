@@ -1,4 +1,4 @@
-name: Build TP-Link XDR6088 V4.6 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / zram-zstd / Docker+BTRFS kmod closure / stock-partition tar.bin)
+name: Build TP-Link XDR6088 V4.7 (ImmortalWrt 25.12 / kernel 6.12.118 / mt_wifi 7.6.7.3 closed / zram-zstd / Docker+BTRFS+USB-IP kmod closure / stock-partition tar.bin)
 
 on:
   workflow_dispatch:
@@ -174,7 +174,7 @@ jobs:
           grep -q 'Hardware flow offloading (MediaTek HNAT)' \
             feeds/luci/applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js \
             && { echo 'FAIL: stale 016 LuCI patch must not be applied'; exit 1; }
-          echo "bake-ins OK (67 patches, zram-zstd/ip-full/mem-shrink, clock/feed/key, tar.bin format, wifi default-on, hw-offload guard, V4.6 28-kmod closure)"
+          echo "bake-ins OK (67 patches, zram-zstd/ip-full/mem-shrink, clock/feed/key, tar.bin format, wifi default-on, hw-offload guard, V4.6 28-kmod + V4.7 USB-IP closure)"
 
 
       - name: Restore cached downloads and ccache
@@ -183,8 +183,9 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v46-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v47-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
           restore-keys: |
+            xdr6088-v47-${{ runner.os }}-
             xdr6088-v46-${{ runner.os }}-
             xdr6088-v45-${{ runner.os }}-
 
@@ -210,7 +211,7 @@ jobs:
           path: |
             openwrt-25.12/dl
             openwrt-25.12/ccache
-          key: xdr6088-v46-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
+          key: xdr6088-v47-${{ runner.os }}-${{ hashFiles('scripts/prepare-xdr6088-v4.sh', 'configs/xdr6088-v4.config') }}
 
 
       - name: Collect artifacts + sha256
@@ -231,13 +232,13 @@ jobs:
           # one, so it cannot be relied on to have produced it.
           cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic.manifest artifacts/manifest.txt
           cp feeds-commits.txt artifacts/feeds-commits.txt
-          cd artifacts && sha256sum * > sha256sums-v4.6.txt && cd ..
+          cd artifacts && sha256sum * > sha256sums-v4.7.txt && cd ..
           ls -la artifacts/
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xdr6088-v4.6-firmware
+          name: xdr6088-v4.7-firmware
           path: openwrt-25.12/artifacts/
           retention-days: 30
 

@@ -248,6 +248,8 @@ def main():
         "kmod-fs-ext4", "kmod-lib-crc16", "kmod-fs-ntfs3", "kmod-fs-exfat",
         "kmod-fs-vfat", "kmod-fs-msdos", "kmod-nls-cp936", "kmod-nls-cp950",
         "kmod-loop",
+        # V4.7: USB-over-IP kernel modules (diskman dependency chain)
+        "kmod-usbip", "kmod-usbip-client", "kmod-usbip-server",
     ]
     found_pkgs = set()
     for m in re.finditer(rb"P:([a-z0-9-]+)\n", blob):

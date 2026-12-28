@@ -457,6 +457,10 @@ CONFIG_PACKAGE_kmod-fs-msdos=y
 CONFIG_PACKAGE_kmod-nls-cp936=y
 CONFIG_PACKAGE_kmod-nls-cp950=y
 CONFIG_PACKAGE_kmod-loop=y
+# V4.7: USB-over-IP kernel modules (diskman -> usbtip-client -> kmod-usbip-client)
+CONFIG_PACKAGE_kmod-usbip=y
+CONFIG_PACKAGE_kmod-usbip-client=y
+CONFIG_PACKAGE_kmod-usbip-server=y
 EOF
 
 echo "PREPARE-OK"
