@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acceptance check for the V4.3 firmware artifact.
+"""Acceptance check for the V4.3+ firmware artifact (V4.6 payload acceptance).
 
 Extracts the squashfs rootfs out of the sysupgrade-tar and greps the real
 payload for the fixes that went in on 2026-12-24, so we never have to trust
@@ -10,7 +10,7 @@ that a patch "should" have landed:
   wifi default-on rootfs flag   -> /etc/wifi-enabled + /etc/init.d/xdr-safe-wifi
   lan ipaddr CIDR               -> /etc/uci-defaults/99-xdr6088-lan-ip
   dead video feed cleanup       -> /etc/uci-defaults/98-xdr6088-fix-feeds
-  baked kmods                   -> /lib/apk/db/installed
+  baked kmods (V4.5 + V4.6)     -> /lib/apk/db/installed
 
 Usage:
   python3 verify-v43-artifact.py <sysupgrade.bin> [--out DIR]
@@ -112,10 +112,12 @@ def read_files_from_squashfs(sqfs, wanted):
 
 
 def read_file_bytes(sqfs, path):
-    """Return raw bytes of one file inside the squashfs, or b''."""
+    """Return raw bytes of one file inside the squashfs, or b'' if missing."""
     img = SquashFsImage.from_file(sqfs)
     node = img.root
     for part in [p for p in path.split("/") if p]:
+        if not hasattr(node, "children") or part not in node.children:
+            return b""
         node = node.children[part]
     for meth in ("read_bytes", "read_file", "get_bytes"):
         if hasattr(node, meth):
@@ -235,6 +237,17 @@ def main():
         "kmod-nft-compat",
         # V4.5: zstd zram backend + ip-full (nikki-rs dep)
         "kmod-zram", "kmod-lib-zstd", "zram-swap", "ip-full",
+        # V4.6: Docker + BTRFS + USB-NAS 28-kmod closure (24 explicit + 4 HIDDEN)
+        "kmod-br-netfilter", "kmod-ipt-physdev", "kmod-nf-ipvs",
+        "kmod-ipt-nat6", "kmod-nf-nat6",
+        "kmod-fs-btrfs", "kmod-lib-raid6", "kmod-lib-xor",
+        "kmod-crypto-blake2b", "kmod-crypto-xxhash",
+        "kmod-dm", "kmod-dax", "kmod-ikconfig", "kmod-vxlan",
+        "kmod-ipt-ipset", "kmod-nf-nathelper-extra",
+        "kmod-scsi-core", "kmod-usb-storage", "kmod-usb-storage-uas",
+        "kmod-fs-ext4", "kmod-lib-crc16", "kmod-fs-ntfs3", "kmod-fs-exfat",
+        "kmod-fs-vfat", "kmod-fs-msdos", "kmod-nls-cp936", "kmod-nls-cp950",
+        "kmod-loop",
     ]
     found_pkgs = set()
     for m in re.finditer(rb"P:([a-z0-9-]+)\n", blob):
@@ -244,9 +257,11 @@ def main():
         if k not in found_pkgs:
             fails.append(k)
         log(f"  {mark} {k}")
-    if "ip-tiny" in found_pkgs:
-        log("  FAIL  ip-tiny (must not coexist with ip-full)")
-        fails.append("ip-tiny")
+    for bad in ("ip-tiny", "kmod-ipt-fullconenat",
+                "iptables-mod-fullconenat", "ip6tables-mod-fullconenat"):
+        if bad in found_pkgs:
+            log(f"  FAIL  {bad} (must not be baked into the image)")
+            fails.append("forbidden:" + bad)
     log(f"  total packages in apk installed db: {len(found_pkgs)}")
 
     log("\n== result ==")

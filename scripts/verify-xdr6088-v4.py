@@ -288,6 +288,40 @@ def check_config(path: Path) -> list:
             errs.append(f"config: missing {sym}")
     if "CONFIG_PACKAGE_ip-tiny=y" in lines:
         errs.append("config: ip-tiny must not coexist with ip-full")
+    # V4.6: verify the explicit 24 kmod symbols survived defconfig.  The 4
+    # HIDDEN deps (lib-raid6/lib-xor/dax/crc16) are auto-pulled and must NOT
+    # be asserted here (defconfig drops HIDDEN symbols).
+    v46 = [
+        "CONFIG_PACKAGE_kmod-br-netfilter=y",
+        "CONFIG_PACKAGE_kmod-ipt-physdev=y",
+        "CONFIG_PACKAGE_kmod-nf-ipvs=y",
+        "CONFIG_PACKAGE_kmod-ipt-nat6=y",
+        "CONFIG_PACKAGE_kmod-nf-nat6=y",
+        "CONFIG_PACKAGE_kmod-fs-btrfs=y",
+        "CONFIG_PACKAGE_kmod-crypto-blake2b=y",
+        "CONFIG_PACKAGE_kmod-crypto-xxhash=y",
+        "CONFIG_PACKAGE_kmod-dm=y",
+        "CONFIG_PACKAGE_kmod-ikconfig=y",
+        "CONFIG_PACKAGE_kmod-vxlan=y",
+        "CONFIG_PACKAGE_kmod-ipt-ipset=y",
+        "CONFIG_PACKAGE_kmod-nf-nathelper-extra=y",
+        "CONFIG_PACKAGE_kmod-scsi-core=y",
+        "CONFIG_PACKAGE_kmod-usb-storage=y",
+        "CONFIG_PACKAGE_kmod-usb-storage-uas=y",
+        "CONFIG_PACKAGE_kmod-fs-ext4=y",
+        "CONFIG_PACKAGE_kmod-fs-ntfs3=y",
+        "CONFIG_PACKAGE_kmod-fs-exfat=y",
+        "CONFIG_PACKAGE_kmod-fs-vfat=y",
+        "CONFIG_PACKAGE_kmod-fs-msdos=y",
+        "CONFIG_PACKAGE_kmod-nls-cp936=y",
+        "CONFIG_PACKAGE_kmod-nls-cp950=y",
+        "CONFIG_PACKAGE_kmod-loop=y",
+    ]
+    for sym in v46:
+        if sym not in lines:
+            errs.append(f"config: missing V4.6 kmod {sym}")
+    if "CONFIG_PACKAGE_kmod-ipt-fullconenat=y" in lines:
+        errs.append("config: kmod-ipt-fullconenat must stay excluded (nft fullcone only)")
     return errs
 
 
