@@ -74,6 +74,18 @@ REQUIRED = [
     "kmod-nft-compat",
     # NAS / share filesystems (from 7dr7299)
     "kmod-fs-ksmbd", "kmod-fs-nfs-v3", "kmod-fs-autofs4", "kmod-fs-smbfs-common",
+    # V4.6: Docker + BTRFS + common kmod closure (full 28-package closure,
+    # including the 4 HIDDEN deps auto-pulled from build-tree modules/*.mk)
+    "kmod-br-netfilter", "kmod-ipt-physdev", "kmod-nf-ipvs",
+    "kmod-ipt-nat6", "kmod-nf-nat6",
+    "kmod-fs-btrfs", "kmod-lib-raid6", "kmod-lib-xor",
+    "kmod-crypto-blake2b", "kmod-crypto-xxhash",
+    "kmod-dm", "kmod-dax", "kmod-ikconfig", "kmod-vxlan",
+    "kmod-ipt-ipset", "kmod-nf-nathelper-extra",
+    "kmod-scsi-core", "kmod-usb-storage", "kmod-usb-storage-uas",
+    "kmod-fs-ext4", "kmod-lib-crc16", "kmod-fs-ntfs3", "kmod-fs-exfat",
+    "kmod-fs-vfat", "kmod-fs-msdos", "kmod-nls-cp936", "kmod-nls-cp950",
+    "kmod-loop",
     # LuCI base
     "luci", "luci-compat", "luci-mod-admin-full",
     "luci-i18n-base-zh-cn",
@@ -92,6 +104,8 @@ FORBIDDEN = [
     "appfilter", "luci-app-appfilter",
     # ip-tiny conflicts with the baked ip-full variant (/sbin/ip)
     "ip-tiny",
+    # V4.6: iptables fullconenat is a legacy duplicate of kmod-nft-fullcone
+    "kmod-ipt-fullconenat", "iptables-mod-fullconenat", "ip6tables-mod-fullconenat",
 ]
 
 ARTIFACT_PATTERNS = [
