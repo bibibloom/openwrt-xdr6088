@@ -84,12 +84,10 @@ REQUIRED = [
     "kmod-ipt-ipset", "kmod-nf-nathelper-extra",
     "kmod-scsi-core", "kmod-usb-storage", "kmod-usb-storage-uas",
     "kmod-fs-ext4", "kmod-lib-crc16", "kmod-fs-ntfs3", "kmod-fs-exfat",
-    "kmod-fs-vfat", "kmod-fs-msdos", "kmod-nls-cp936", "kmod-nls-cp950",
+    "kmod-fs-vfat", "kmod-fs-msdos",
+    # V4.7: luci-app-diskman hard-depends on all three NLS codepages
+    "kmod-nls-cp932", "kmod-nls-cp936", "kmod-nls-cp950",
     "kmod-loop",
-    # V4.7: USB-over-IP (USB/IP) kernel modules - required by the
-    # luci-app-diskman -> diskman -> usbtip-client dependency chain, and not
-    # published by the official feeds for our kernel ABI.
-    "kmod-usbip", "kmod-usbip-client", "kmod-usbip-server",
     # LuCI base
     "luci", "luci-compat", "luci-mod-admin-full",
     "luci-i18n-base-zh-cn",
@@ -326,12 +324,10 @@ def check_config(path: Path) -> list:
             errs.append(f"config: missing V4.6 kmod {sym}")
     if "CONFIG_PACKAGE_kmod-ipt-fullconenat=y" in lines:
         errs.append("config: kmod-ipt-fullconenat must stay excluded (nft fullcone only)")
-    # V4.7: USB/IP kernel modules must survive defconfig.
-    for sym in ("CONFIG_PACKAGE_kmod-usbip=y",
-                "CONFIG_PACKAGE_kmod-usbip-client=y",
-                "CONFIG_PACKAGE_kmod-usbip-server=y"):
-        if sym not in lines:
-            errs.append(f"config: missing V4.7 kmod {sym}")
+    # V4.7: luci-app-diskman hard-depends on kmod-nls-cp932 (23.05/25.12 feeds
+    # ship no kmods -> must be baked).  Usbip is deliberately NOT baked.
+    if "CONFIG_PACKAGE_kmod-nls-cp932=y" not in lines:
+        errs.append("config: missing V4.7 kmod CONFIG_PACKAGE_kmod-nls-cp932=y (diskman dep)")
     return errs
 
 
