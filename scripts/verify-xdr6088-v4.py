@@ -366,6 +366,7 @@ def main() -> int:
     ap.add_argument("--xdr-dtsi", default=None)
     ap.add_argument("--wifi-hotplug", default=None)
     ap.add_argument("--fw4-uc", default=None)
+    ap.add_argument("--fw4-patch", default=None)
     ap.add_argument("--luci-zones", default=None)
     ap.add_argument("--sysupgrade-bin", default=None)
     ap.add_argument("--artifacts-dir", default=None)
@@ -399,6 +400,10 @@ def main() -> int:
         errs += check_wifi_hotplug(Path(args.wifi_hotplug))
     if args.fw4_uc:
         errs += check_fw4_hnat_guard(Path(args.fw4_uc))
+    if args.fw4_patch:
+        # firewall4 is git-fetched; its fw4.uc only exists in build_dir, so
+        # check the staged 015 patch in the source tree instead.
+        errs += check_fw4_hnat_guard(Path(args.fw4_patch))
     if args.luci_zones:
         errs += check_luci_zones_stock(Path(args.luci_zones))
     if args.config:
