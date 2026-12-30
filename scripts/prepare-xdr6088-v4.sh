@@ -92,12 +92,13 @@ fi
 # modal appeared and the setting never persisted.  Stock zones.js is restored;
 # 015 fw4 guard alone prevents the nftables flags-offload / HNAT freeze.
 
-echo "== 3/6 mt_wifi patch deck (65 base + 065 + 066 = 67) =="
+echo "== 3/6 mt_wifi patch deck (65 base + 065 + 066 + 067 = 68) =="
 cp "$RECIPE_DIR/patches/mtwifi/065-fix-saenguine-2.patch" \
    "$RECIPE_DIR/patches/mtwifi/066-fix-sae-instance-cleanup-delete.patch" \
-   package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065/066"
+   "$RECIPE_DIR/patches/mtwifi/067-fix-sae-pmkid-expiry-assoc.patch" \
+   package/mtk/drivers/mt_wifi/patches-7673/ || fail "copy 065/066/067"
 n=$(ls package/mtk/drivers/mt_wifi/patches-7673/*.patch | wc -l)
-[ "$n" -eq 67 ] || fail "expected 67 mt_wifi patches-7673, got $n"
+[ "$n" -eq 68 ] || fail "expected 68 mt_wifi patches-7673, got $n"
 grep -q "Refusing to send Msg1 with all-zero PMK" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
     || fail "fix2 zero-PMK marker missing"
 grep -q "x coordinate is not on curve" package/mtk/drivers/mt_wifi/patches-7673/065-fix-saenguine-2.patch \
@@ -105,10 +106,18 @@ grep -q "x coordinate is not on curve" package/mtk/drivers/mt_wifi/patches-7673/
 grep -q "delete_saeinstance_entry(&pAd->SaeCfg, pEntry)" \
     package/mtk/drivers/mt_wifi/patches-7673/066-fix-sae-instance-cleanup-delete.patch \
     || fail "066 SAE instance cleanup marker missing"
+# V4.8: SAE PMKID expiry fallback (avoid 047 Status=53 + 7-14s client backoff)
+grep -q "sae_assoc_check:" \
+    package/mtk/drivers/mt_wifi/patches-7673/067-fix-sae-pmkid-expiry-assoc.patch \
+    || fail "067 SAE PMKID expiry fallback marker missing"
+grep -q "SAE PMKID cache miss for STA" \
+    package/mtk/drivers/mt_wifi/patches-7673/067-fix-sae-pmkid-expiry-assoc.patch \
+    || fail "067 SAE PMKID fallback log marker missing"
 
 echo "== 4/6 rootfs overlay =="
 mkdir -p files/etc/uci-defaults files/etc/sysctl.d files/etc/apk/keys \
-         files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
+         files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d \
+         files/usr/share/nftables.d/ruleset-post
 
 # LAN IP + timezone
 # NOTE: 25.12 config_generate writes lan ipaddr as a CIDR list entry
@@ -178,6 +187,31 @@ vm.dirty_background_bytes=16777216
 vm.dirty_bytes=50331648
 vm.watermark_scale_factor=50
 EOF
+
+# V4.8 CVE-2026-139281 mitigation (kernel 6.12.118 < 6.12.119, CVSS 9.1):
+# nf_conntrack_reasm find_prev_fhdr() truncates the IPv6 extension-header
+# offset to u8; a crafted long extension chain + IPv6 fragment can desync
+# conntrack's transport tuple from actual local delivery (stateful firewall
+# bypass).  firewall4 auto-includes ruleset-post/*.nft after `table inet fw4`.
+# Priority -450 runs BEFORE the conntrack IPv6 defrag hook (-400), dropping
+# IPv6 fragments before they reach nf_ct_frag6_gather() while keeping IPv6
+# (and non-fragmented IPv6 traffic) fully functional.
+cat > files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft <<'EOF'
+# CVE-2026-139281: drop IPv6 fragments before conntrack defrag (6.12.118)
+table inet xdr_prefrag {
+	chain pre {
+		type filter hook prerouting priority -450; policy accept;
+		meta nfproto ipv6 exthdr frag exists counter drop comment "CVE-2026-139281: drop IPv6 fragments before conntrack defrag"
+	}
+}
+EOF
+chmod 0644 files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft
+grep -q 'CVE-2026-139281' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
+    || fail "CVE-2026-139281 mitigation marker missing"
+grep -q 'priority -450' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
+    || fail "CVE-2026-139281 mitigation hook priority missing"
+grep -q 'exthdr frag exists' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
+    || fail "CVE-2026-139281 mitigation fragment match missing"
 
 # NTP preset + daeuniverse apk feed (25.12 path hardcoded; kmods feed NOT used —
 # its vermagic does not match this kernel)

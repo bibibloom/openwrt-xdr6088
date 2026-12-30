@@ -1,0 +1,57 @@
+From: XDR6088 V4.8 <bibibloom@users.noreply.github.com>
+Subject: [PATCH] mtk: mt_wifi: avoid ASSOC_REJECT on expired SAE PMKID
+
+In WPA2/WPA3 mixed (sae-mixed) mode, a STA reconnecting after
+PMKCachePeriod (10 min) or with a randomized MAC sends an AssocReq
+carrying a PMKID that is no longer in the AP PMKSA cache.  047
+ap_validate_sae_assoc() returns MLME_INVALID_PMKID (Status=53), and
+the client HAL then backs off for ~7-14 s before retrying SAE.
+
+When the PMKSA cache lookup fails, fall through to the existing SAE
+instance validation instead of rejecting immediately: if the STA
+has just completed a valid SAE exchange (sae_authenticated and a
+SAE_ACCEPTED instance whose PMK matches), clear the cached PMKID
+pointers and complete the 4-way handshake.  No PMKSA caching is
+claimed, and 047 anti-spoof state/PMK checks remain enforced.
+
+---
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -529,13 +529,13 @@
+ 		cacheidx = RTMPValidatePMKIDCache(pPMKIDCache,
+ 			pEntry->func_tb_idx, pEntry->Addr, pmkid);
+ 		if (cacheidx == INVALID_PMKID_IDX)
+-			return MLME_INVALID_PMKID;
++			goto sae_assoc_check;
+ 
+ 		pPMKSA = &pPMKIDCache->BSSIDInfo[cacheidx];
+ 		NdisGetSystemUpTime(&now);
+ 		if (!pPMKSA->is_sae || RTMP_TIME_AFTER(now, pPMKSA->RefreshTime +
+ 		    pAd->ApCfg.MBSSID[pEntry->func_tb_idx].PMKCachePeriod))
+-			return MLME_INVALID_PMKID;
++			goto sae_assoc_check;
+ 
+ 		/* Keep the selected key independent of subsequent cache replacement. */
+ 		NdisMoveMemory(pSecConfig->PMK, pPMKSA->PMK, LEN_PMK);
+@@ -544,6 +544,21 @@
+ 		pSecConfig->pmk_cache = pSecConfig->PMK;
+ 		return MLME_SUCCESS;
+ 	}
++
++sae_assoc_check:
++	/* V4.8: the STA offered a PMKID that is stale or unknown to our PMKSA
++	 * cache (10 min PMKCachePeriod, random MAC, or AP restart).  Instead of
++	 * rejecting with MLME_INVALID_PMKID (53), which forces a 7-14 s client
++	 * HAL backoff, fall through to the SAE instance check below and complete
++	 * the 4-way handshake when a valid SAE_ACCEPTED instance with the same
++	 * PMK exists.  No PMKSA caching is claimed on this path; 047's SAE
++	 * state/PMK validation remains the gate, so forged assoc is still denied.
++	 */
++	pSecConfig->pmkid = NULL;
++	pSecConfig->pmk_cache = NULL;
++	MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_INFO,
++		"SAE PMKID cache miss for STA("MACSTR"), checking SAE instance\n",
++		MAC2STR(pEntry->Addr));
+ 
+ 	if (!pSecConfig->sae_authenticated)
+ 		return MLME_INVALID_PMKID;

@@ -249,6 +249,38 @@ def check_fw4_hnat_guard(path: Path) -> list:
     return errs
 
 
+def check_sae_patch(path: Path) -> list:
+    # V4.8: 067 must fall back to SAE instance validation on PMKID cache miss
+    # instead of returning MLME_INVALID_PMKID(53), while keeping 047's checks.
+    errs = []
+    try:
+        sh = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return [f"sae patch: cannot read {path}: {e}"]
+    for needle in ("sae_assoc_check:", "goto sae_assoc_check;",
+                   "pSecConfig->pmkid = NULL;", "pSecConfig->pmk_cache = NULL;",
+                   "SAE PMKID cache miss for STA",
+                   "if (!pSecConfig->sae_authenticated)"):
+        if needle not in sh:
+            errs.append(f"sae patch: missing {needle!r}")
+    return errs
+
+
+def check_cve_nft(path: Path) -> list:
+    # V4.8: CVE-2026-139281 mitigation must drop IPv6 fragments in prerouting
+    # before the conntrack defrag hook (-400).
+    errs = []
+    try:
+        sh = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return [f"cve nft: cannot read {path}: {e}"]
+    for needle in ("CVE-2026-139281", "priority -450",
+                   "meta nfproto ipv6 exthdr frag exists", "counter drop"):
+        if needle not in sh:
+            errs.append(f"cve nft: missing {needle!r}")
+    return errs
+
+
 def check_luci_zones_stock(path: Path) -> list:
     # V4.4: 016 was removed (uci.commit / L.reload do not exist in LuCI 25.12
     # and broke Save & Apply).  Stock zones.js must be intact; 015 fw4 guard
@@ -367,6 +399,8 @@ def main() -> int:
     ap.add_argument("--wifi-hotplug", default=None)
     ap.add_argument("--fw4-uc", default=None)
     ap.add_argument("--fw4-patch", default=None)
+    ap.add_argument("--sae-patch", default=None)
+    ap.add_argument("--cve-nft", default=None)
     ap.add_argument("--luci-zones", default=None)
     ap.add_argument("--sysupgrade-bin", default=None)
     ap.add_argument("--artifacts-dir", default=None)
@@ -404,6 +438,10 @@ def main() -> int:
         # firewall4 is git-fetched; its fw4.uc only exists in build_dir, so
         # check the staged 015 patch in the source tree instead.
         errs += check_fw4_hnat_guard(Path(args.fw4_patch))
+    if args.sae_patch:
+        errs += check_sae_patch(Path(args.sae_patch))
+    if args.cve_nft:
+        errs += check_cve_nft(Path(args.cve_nft))
     if args.luci_zones:
         errs += check_luci_zones_stock(Path(args.luci_zones))
     if args.config:
