@@ -6,12 +6,14 @@ set -e
 RECIPE_DIR="${RECIPE_DIR:-../openwrt-xdr6088}"
 CONFIG_FILE="${CONFIG_FILE:-configs/xdr6088-v4.config}"
 LAN_IP="${LAN_IP:-192.168.6.1}"
-BASE_REV="6b6cb49719cc3ec228ee373fe767ddf48c525a70"
+BASE_REV="907179cbd514dc1eb4e23b9f31908fe651c57e62"
 
 fail() { echo "PREPARE-FAILED: $*"; exit 1; }
 
 echo "== 1/6 pin check =="
 [ "$(git rev-parse HEAD)" = "$BASE_REV" ] || fail "base tree pin mismatch: $(git rev-parse HEAD) != $BASE_REV"
+grep -qx 'LINUX_VERSION-6.12 = .122' target/linux/generic/kernel-6.12 \
+    || fail "expected upstream kernel 6.12.122, got: $(cat target/linux/generic/kernel-6.12)"
 
 echo "== 2/6 target patches =="
 # CGROUP_BPF for honk TC backend (not exposed in Config-kernel.in)
@@ -116,8 +118,7 @@ grep -q "SAE PMKID cache miss for STA" \
 
 echo "== 4/6 rootfs overlay =="
 mkdir -p files/etc/uci-defaults files/etc/sysctl.d files/etc/apk/keys \
-         files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d \
-         files/usr/share/nftables.d/ruleset-post
+         files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
 
 # LAN IP + timezone
 # NOTE: 25.12 config_generate writes lan ipaddr as a CIDR list entry
@@ -188,30 +189,13 @@ vm.dirty_bytes=50331648
 vm.watermark_scale_factor=50
 EOF
 
-# V4.8 CVE-2026-139281 mitigation (kernel 6.12.118 < 6.12.119, CVSS 9.1):
-# nf_conntrack_reasm find_prev_fhdr() truncates the IPv6 extension-header
-# offset to u8; a crafted long extension chain + IPv6 fragment can desync
-# conntrack's transport tuple from actual local delivery (stateful firewall
-# bypass).  firewall4 auto-includes ruleset-post/*.nft after `table inet fw4`.
-# Priority -450 runs BEFORE the conntrack IPv6 defrag hook (-400), dropping
-# IPv6 fragments before they reach nf_ct_frag6_gather() while keeping IPv6
-# (and non-fragmented IPv6 traffic) fully functional.
-cat > files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft <<'EOF'
-# CVE-2026-139281: drop IPv6 fragments before conntrack defrag (6.12.118)
-table inet xdr_prefrag {
-	chain pre {
-		type filter hook prerouting priority -450; policy accept;
-		meta nfproto ipv6 exthdr frag exists counter drop comment "CVE-2026-139281: drop IPv6 fragments before conntrack defrag"
-	}
-}
-EOF
-chmod 0644 files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft
-grep -q 'CVE-2026-139281' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
-    || fail "CVE-2026-139281 mitigation marker missing"
-grep -q 'priority -450' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
-    || fail "CVE-2026-139281 mitigation hook priority missing"
-grep -q 'exthdr frag exists' files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft \
-    || fail "CVE-2026-139281 mitigation fragment match missing"
+# V4.9: the V4.8 CVE-2026-139281 nftables IPv6-fragment mitigation is REMOVED.
+# Upstream kernel 6.12.119+ (base 907179cb ships 6.12.122) fixes the
+# nf_conntrack_reasm find_prev_fhdr() u8 truncation in-tree; keeping the
+# old -450 prerouting drop rule would needlessly break legitimate IPv6
+# fragmentation.  Fail loudly if a stale ruleset-post file is left behind.
+[ ! -e files/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft ] \
+    || fail "stale CVE-2026-139281 mitigation present on fixed kernel 6.12.122"
 
 # NTP preset + daeuniverse apk feed (25.12 path hardcoded; kmods feed NOT used —
 # its vermagic does not match this kernel)
