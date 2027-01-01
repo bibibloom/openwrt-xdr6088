@@ -1,6 +1,9 @@
 name: Build TP-Link XDR6088 V4.9 (ImmortalWrt 25.12 @ 907179cb / kernel 6.12.122 / mt_wifi 7.6.7.3 closed / SAE PMKID expiry fix / zram-zstd / Docker+BTRFS kmod closure + nls-cp932 / stock-partition tar.bin)
 
 on:
+  # TEMPORARY for V4.9 branch CI validation; removed before merge to v4.
+  push:
+    branches: [rebase-907179cb]
   workflow_dispatch:
     inputs:
       lan_ip:
@@ -33,7 +36,7 @@ jobs:
       - name: Checkout firmware recipes (v4)
         uses: actions/checkout@v4
         with:
-          ref: v4
+          ref: ${{ github.ref_name }}
           path: openwrt-xdr6088
 
       - name: Free up runner disk space
