@@ -171,10 +171,6 @@ def main():
         ("/etc/uci-defaults/97-xdr6088-zram.sh",
          ["zram_size_mb='256'", "zram_comp_algo='zstd'"]),
         ("/etc/init.d/zram", ["START=15"]),
-        # V4.8: CVE-2026-139281 IPv6 fragment mitigation (fw4 ruleset-post)
-        ("/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft",
-         ["CVE-2026-139281", "priority -450",
-          "meta nfproto ipv6 exthdr frag exists", "counter drop"]),
     ]
     results = read_files_from_squashfs(sqfs, {p: n for p, n in checks})
     fails = []
@@ -185,6 +181,13 @@ def main():
         if bad in zones:
             log(f"  FAIL  /www/luci-static/resources/view/firewall/zones.js contains {bad!r}")
             fails.append("stale-016:" + bad.decode())
+
+    # V4.9: kernel 6.12.122 includes the CVE-2026-139281 fix; the old V4.8
+    # nftables IPv6-fragment drop rule must not be baked into the payload.
+    stale_cve = "/usr/share/nftables.d/ruleset-post/10-xdr6088-cve-2026-139281.nft"
+    if read_file_bytes(sqfs, stale_cve):
+        log(f"  FAIL  {stale_cve} still present on fixed kernel 6.12.122")
+        fails.append("stale-cve-nft")
 
     log("\n== payload checks ==")
     for path, needles in checks:

@@ -7,7 +7,7 @@ V4.1 = V4.0 feature set on the V3-lineage stock UBI layout:
   - DTS: stock partition/volume map, no fitblk chosen/rootdisk
 
 Checks:
-  - kernel 6.12.118 (expected-kernel)
+  - kernel 6.12.122 (expected-kernel; upstream CVE-2026-139281 fix included)
   - required package closure / forbidden packages (apk manifest)
   - filogic.mk xdr-common: tar recipe + lzma FIT kernel, no external-with-rootfs
   - platform.sh: xdr6088 routes to nand_do_upgrade with kernel/rootfs volumes
@@ -266,19 +266,12 @@ def check_sae_patch(path: Path) -> list:
     return errs
 
 
-def check_cve_nft(path: Path) -> list:
-    # V4.8: CVE-2026-139281 mitigation must drop IPv6 fragments in prerouting
-    # before the conntrack defrag hook (-400).
-    errs = []
-    try:
-        sh = path.read_text(encoding="utf-8", errors="replace")
-    except OSError as e:
-        return [f"cve nft: cannot read {path}: {e}"]
-    for needle in ("CVE-2026-139281", "priority -450",
-                   "meta nfproto ipv6 exthdr frag exists", "counter drop"):
-        if needle not in sh:
-            errs.append(f"cve nft: missing {needle!r}")
-    return errs
+def check_no_cve_nft(path: Path) -> list:
+    # V4.9: kernel 6.12.119+ fixes CVE-2026-139281 in-tree; the V4.8 nftables
+    # IPv6 fragment drop must NOT ship on 6.12.122.
+    if path.exists():
+        return [f"cve nft: stale V4.8 mitigation still present: {path}"]
+    return []
 
 
 def check_luci_zones_stock(path: Path) -> list:
@@ -391,7 +384,7 @@ def check_sysupgrade_bin(path: Path) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", required=True)
-    ap.add_argument("--expected-kernel", default="6.12.118")
+    ap.add_argument("--expected-kernel", default="6.12.122")
     ap.add_argument("--kernel-version-file", default=None)
     ap.add_argument("--filogic-mk", default=None)
     ap.add_argument("--platform-sh", default=None)
@@ -441,7 +434,7 @@ def main() -> int:
     if args.sae_patch:
         errs += check_sae_patch(Path(args.sae_patch))
     if args.cve_nft:
-        errs += check_cve_nft(Path(args.cve_nft))
+        errs += check_no_cve_nft(Path(args.cve_nft))
     if args.luci_zones:
         errs += check_luci_zones_stock(Path(args.luci_zones))
     if args.config:
